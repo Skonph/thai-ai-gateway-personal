@@ -1,4 +1,4 @@
-name: CI
+name: Thai AI Gateway Personal CI
 
 on:
   push:
