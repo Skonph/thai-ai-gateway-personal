@@ -4,32 +4,68 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
+import urllib.parse
 import urllib.request
+from pathlib import Path
+
+
+def _load_api_key() -> str:
+    env_key = os.getenv("PERSONAL_API_KEY", "").strip()
+    if env_key:
+        return env_key
+    key_file = Path(__file__).resolve().parents[1] / "data" / "personal_key.txt"
+    if key_file.exists():
+        return key_file.read_text(encoding="utf-8").strip()
+    return ""
 
 
 BASE = sys.argv[1].rstrip("/") if len(sys.argv) > 1 else "http://127.0.0.1:8000"
+API_KEY = _load_api_key()
 
 
-def _get(path: str) -> dict:
-    with urllib.request.urlopen(f"{BASE}{path}", timeout=5) as resp:  # nosec B310
+def _validate_base(url: str) -> None:
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"Unsupported scheme: {parsed.scheme}")
+
+
+def _headers(json_body: bool = False) -> dict[str, str]:
+    h: dict[str, str] = {}
+    if API_KEY:
+        h["Authorization"] = f"Bearer {API_KEY}"
+    if json_body:
+        h["Content-Type"] = "application/json"
+    return h
+
+
+def _get(path: str, auth: bool = True) -> dict:
+    url = f"{BASE}{path}"
+    _validate_base(url)
+    req = urllib.request.Request(url, headers=_headers() if auth else {}, method="GET")
+    with urllib.request.urlopen(req, timeout=5) as resp:  # nosec B310
         return json.loads(resp.read().decode("utf-8"))
 
 
 def _post(path: str, payload: dict) -> dict:
+    url = f"{BASE}{path}"
+    _validate_base(url)
     body = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
-        f"{BASE}{path}", data=body, headers={"Content-Type": "application/json"}, method="POST"
-    )
+    req = urllib.request.Request(url, data=body, headers=_headers(json_body=True), method="POST")
     with urllib.request.urlopen(req, timeout=10) as resp:  # nosec B310
         return json.loads(resp.read().decode("utf-8"))
 
 
 def main() -> int:
     print(f"Checking Thai AI Gateway Personal Edition at {BASE} ...")
-    health = _get("/health")
+    health = _get("/health", auth=False)
     assert health.get("status") == "ok", f"Health failed: {health}"
     print("  [OK] /health")
+
+    if not API_KEY:
+        print("  [WARN] No PERSONAL_API_KEY or data/personal_key.txt found; set PERSONAL_API_KEY to verify auth endpoints.")
+        return 1
 
     status = _get("/v1/personal/status")
     pb = status.get("policy_bundle", {})

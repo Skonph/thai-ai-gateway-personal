@@ -23,6 +23,7 @@ CATEGORY_META: Dict[str, Dict[str, str]] = {
 }
 
 _ABS_PATH_RE = re.compile(r"(?:/Users/[A-Za-z0-9._-]+|/home/[A-Za-z0-9._-]+|[A-Za-z]:\\Users\\[A-Za-z0-9._-]+)")
+_GITHUB_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 
 def _scrub_user_text(text: str, pipeline: Any) -> tuple[str, int]:
@@ -108,7 +109,9 @@ def prepare_feedback_submission(
             "body": markdown_body,
         }
     )
-    repo = settings.feedback_github_repo.strip("/")
+    repo = settings.feedback_github_repo.strip().strip("/")
+    if not _GITHUB_REPO_RE.match(repo):
+        raise ValueError(f"Invalid FEEDBACK_GITHUB_REPO format '{repo}'. Expected 'owner/repo'.")
     github_url = f"https://github.com/{repo}/issues/new?{params}"
 
     # Save offline draft under ./data/feedback_drafts/

@@ -2,10 +2,14 @@
 
 Safety invariants:
   - Allows only `http://` and `https://` schemes.
-  - Resolves DNS before EVERY request AND every HTTP redirect hop; blocks private,
-    loopback, link-local, metadata (169.254.169.254), multicast, reserved & unspecified IPs.
+  - Rejects any IP where `not ip.is_global` (including CGNAT/Tailscale 100.64.0.0/10,
+    RFC1918 private, loopback, link-local, metadata 169.254.169.254, multicast, reserved,
+    unspecified, and IPv4-mapped IPv6 equivalents).
+  - Pins the resolved public IP directly onto the outbound socket (preserving Host & TLS SNI)
+    to eliminate DNS-rebinding TOCTOU between validation and connect.
+  - Enforces `same_domain_only` on every HTTP redirect hop (`301`/`302`/`303`/`307`/`308`).
   - Bounded crawl: `max_depth` default 1 (hard cap 2), `max_pages` default 10 (hard cap 25),
-    `same_domain_only=True` default, respects `robots.txt`, 10s timeout, 2 MB max body.
+    respects `robots.txt`, 10s timeout, 2 MB max body.
   - Passes every extracted page through `pipeline.prepare_ingestion_chunks()` to stop
     indirect prompt injection and redact accidental PII before storing in Local KB.
 """
@@ -13,11 +17,11 @@ Safety invariants:
 from __future__ import annotations
 
 import hashlib
+import http.client
 import ipaddress
 import socket
-import urllib.error
+import ssl
 import urllib.parse
-import urllib.request
 import urllib.robotparser
 from collections import deque
 from dataclasses import dataclass
@@ -38,7 +42,7 @@ DnsResolverFn = Callable[[str, int], List[str]]
 
 
 class SSRFBlockedError(PermissionError):
-    """Raised when a URL fails scheme or private/loopback/metadata IP checks."""
+    """Raised when a URL fails scheme, redirect-domain, or global-IP checks."""
 
 
 @dataclass
@@ -68,21 +72,18 @@ def _is_forbidden_ip(ip_str: str) -> bool:
         ip = ipaddress.ip_address(ip_str.split("%", 1)[0])
     except ValueError:
         return True
-    return bool(
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_multicast
-        or ip.is_reserved
-        or ip.is_unspecified
-    )
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        if not ip.ipv4_mapped.is_global:
+            return True
+    # Fail-closed: reject non-global ranges (incl. CGNAT/Tailscale 100.64.0.0/10, RFC1918, loopback, link-local)
+    return not ip.is_global
 
 
-def validate_url_ssrf(
+def resolve_and_validate_url_ssrf(
     url: str,
     dns_resolver: Optional[DnsResolverFn] = None,
-) -> str:
-    """Validate URL scheme and ensure every resolved IP is globally routable & public."""
+) -> Tuple[str, str]:
+    """Validate URL scheme and return `(clean_url, validated_public_ip)`."""
     raw = (url or "").strip()
     parsed = urllib.parse.urlsplit(raw)
     scheme = parsed.scheme.lower()
@@ -96,10 +97,10 @@ def validate_url_ssrf(
 
     # Direct IP literal check
     try:
-        ipaddress.ip_address(host.split("%", 1)[0])
-        if _is_forbidden_ip(host):
+        ip_obj = ipaddress.ip_address(host.split("%", 1)[0])
+        if _is_forbidden_ip(str(ip_obj)):
             raise SSRFBlockedError(f"Blocked non-public IP address: {host}")
-        return raw
+        return raw, str(ip_obj)
     except ValueError:
         pass
 
@@ -114,40 +115,90 @@ def validate_url_ssrf(
     for ip_str in resolved_ips:
         if _is_forbidden_ip(ip_str):
             raise SSRFBlockedError(f"Blocked non-public resolved IP {ip_str} for host {host}")
-    return raw
+    return raw, resolved_ips[0]
 
 
-class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
-        return None
+def validate_url_ssrf(
+    url: str,
+    dns_resolver: Optional[DnsResolverFn] = None,
+) -> str:
+    """Validate URL scheme and ensure every resolved IP is globally routable & public."""
+    clean_url, _ = resolve_and_validate_url_ssrf(url, dns_resolver=dns_resolver)
+    return clean_url
 
 
-def _default_http_fetch(url: str, timeout: float = DEFAULT_TIMEOUT) -> FetchedPage:
-    opener = urllib.request.build_opener(_NoRedirectHandler())
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT}, method="GET")
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPSConnection that dials a pre-validated IP while verifying TLS SNI against the hostname."""
+
+    def __init__(self, host: str, port: int, pinned_ip: str, timeout: float) -> None:
+        self._pinned_ip = pinned_ip
+        self._sni_host = host
+        context = ssl.create_default_context()
+        super().__init__(host=host, port=port, timeout=timeout, context=context)
+
+    def connect(self) -> None:
+        raw_sock = socket.create_connection((self._pinned_ip, self.port), self.timeout, self.source_address)
+        if self._tunnel_host:
+            self.sock = raw_sock
+            self._tunnel()
+        self.sock = self._context.wrap_socket(raw_sock, server_hostname=self._sni_host)
+
+
+class _PinnedHTTPConnection(http.client.HTTPConnection):
+    """HTTPConnection that dials a pre-validated IP while preserving the HTTP Host header."""
+
+    def __init__(self, host: str, port: int, pinned_ip: str, timeout: float) -> None:
+        self._pinned_ip = pinned_ip
+        super().__init__(host=host, port=port, timeout=timeout)
+
+    def connect(self) -> None:
+        self.sock = socket.create_connection((self._pinned_ip, self.port), self.timeout, self.source_address)
+
+
+def _default_http_fetch(
+    url: str,
+    timeout: float = DEFAULT_TIMEOUT,
+    pinned_ip: Optional[str] = None,
+) -> FetchedPage:
+    parsed = urllib.parse.urlsplit(url)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https"):
+        raise SSRFBlockedError(f"Unsupported URL scheme '{scheme}'.")
+    host = parsed.hostname or ""
+    if not host:
+        raise SSRFBlockedError("URL missing hostname.")
+    port = parsed.port or (443 if scheme == "https" else 80)
+    target_ip = pinned_ip or resolve_and_validate_url_ssrf(url)[1]
+    path = urllib.parse.urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
+    host_header = parsed.netloc
+
+    conn: http.client.HTTPConnection
+    if scheme == "https":
+        conn = _PinnedHTTPSConnection(host=host, port=port, pinned_ip=target_ip, timeout=timeout)
+    else:
+        conn = _PinnedHTTPConnection(host=host, port=port, pinned_ip=target_ip, timeout=timeout)
+
     try:
-        with opener.open(req, timeout=timeout) as resp:  # nosec B310
-            ctype = str(resp.headers.get("Content-Type") or "text/html").split(";", 1)[0].strip().lower()
-            raw_bytes = resp.read(MAX_RESPONSE_BYTES + 1)
-            if len(raw_bytes) > MAX_RESPONSE_BYTES:
-                raw_bytes = raw_bytes[:MAX_RESPONSE_BYTES]
-            headers = {k.lower(): str(v) for k, v in resp.headers.items()}
-            return FetchedPage(
-                url=url,
-                status_code=int(getattr(resp, "status", 200)),
-                content_type=ctype,
-                body=raw_bytes.decode("utf-8", errors="replace"),
-                headers=headers,
-            )
-    except urllib.error.HTTPError as exc:
-        headers = {k.lower(): str(v) for k, v in exc.headers.items()} if exc.headers else {}
+        conn.putrequest("GET", path, skip_host=True, skip_accept_encoding=False)
+        conn.putheader("Host", host_header)
+        conn.putheader("User-Agent", USER_AGENT)
+        conn.putheader("Connection", "close")
+        conn.endheaders()
+        resp = conn.getresponse()
+        headers = {k.lower(): str(v) for k, v in resp.getheaders()}
+        ctype = str(headers.get("content-type") or "text/html").split(";", 1)[0].strip().lower()
+        raw_bytes = resp.read(MAX_RESPONSE_BYTES + 1)
+        if len(raw_bytes) > MAX_RESPONSE_BYTES:
+            raw_bytes = raw_bytes[:MAX_RESPONSE_BYTES]
         return FetchedPage(
             url=url,
-            status_code=int(exc.code),
-            content_type=str(headers.get("content-type") or "").split(";", 1)[0].strip().lower(),
-            body="",
+            status_code=int(resp.status),
+            content_type=ctype,
+            body=raw_bytes.decode("utf-8", errors="replace"),
             headers=headers,
         )
+    finally:
+        conn.close()
 
 
 class _ArticleHTMLParser(HTMLParser):
@@ -199,7 +250,6 @@ class _ArticleHTMLParser(HTMLParser):
     def result(self) -> Tuple[str, str, List[str]]:
         title = " ".join(self.title_parts).strip() or self.base_url
         text = "\n".join(self.text_parts).strip()
-        # Preserve link order without duplicates
         seen: set[str] = set()
         uniq_links: List[str] = []
         for lk in self.links:
@@ -222,21 +272,36 @@ class WebUrlCrawler:
     ) -> None:
         self.kb_store = kb_store
         self.pipeline = pipeline
+        self._custom_fetcher = http_fetcher is not None
         self.http_fetcher: HttpFetchFn = http_fetcher or _default_http_fetch
         self.dns_resolver = dns_resolver
         self.timeout = timeout
 
-    def _fetch_with_ssrf_redirects(self, url: str) -> FetchedPage:
-        current = validate_url_ssrf(url, dns_resolver=self.dns_resolver)
+    def _fetch_with_ssrf_redirects(self, url: str, allowed_host: Optional[str] = None) -> FetchedPage:
+        current, pinned_ip = resolve_and_validate_url_ssrf(url, dns_resolver=self.dns_resolver)
         for _ in range(MAX_REDIRECT_HOPS + 1):
-            page = self.http_fetcher(current, self.timeout)
+            cur_host = (urllib.parse.urlsplit(current).hostname or "").lower()
+            if allowed_host and cur_host != allowed_host.lower():
+                raise SSRFBlockedError(f"Blocked cross-domain redirect to '{cur_host}' (expected '{allowed_host}')")
+
+            if self._custom_fetcher:
+                page = self.http_fetcher(current, self.timeout)
+            else:
+                page = _default_http_fetch(current, self.timeout, pinned_ip=pinned_ip)
+
             if page.status_code in (301, 302, 303, 307, 308):
                 loc = page.headers.get("location") or ""
                 if not loc:
                     raise SSRFBlockedError("Redirect response missing Location header")
                 next_url = urllib.parse.urljoin(current, loc)
-                current = validate_url_ssrf(next_url, dns_resolver=self.dns_resolver)
+                current, pinned_ip = resolve_and_validate_url_ssrf(next_url, dns_resolver=self.dns_resolver)
+                next_host = (urllib.parse.urlsplit(current).hostname or "").lower()
+                if allowed_host and next_host != allowed_host.lower():
+                    raise SSRFBlockedError(
+                        f"Blocked cross-domain redirect to '{next_host}' (expected '{allowed_host}')"
+                    )
                 continue
+
             return FetchedPage(
                 url=current,
                 status_code=page.status_code,
@@ -246,10 +311,10 @@ class WebUrlCrawler:
             )
         raise SSRFBlockedError(f"Exceeded max redirect hops ({MAX_REDIRECT_HOPS})")
 
-    def _load_robots(self, origin: str) -> Optional[urllib.robotparser.RobotFileParser]:
+    def _load_robots(self, origin: str, allowed_host: Optional[str]) -> Optional[urllib.robotparser.RobotFileParser]:
         robots_url = f"{origin}/robots.txt"
         try:
-            page = self._fetch_with_ssrf_redirects(robots_url)
+            page = self._fetch_with_ssrf_redirects(robots_url, allowed_host=allowed_host)
             if page.status_code == 200 and page.body:
                 rp = urllib.robotparser.RobotFileParser()
                 rp.parse(page.body.splitlines())
@@ -270,15 +335,15 @@ class WebUrlCrawler:
         strategy: str = "hierarchical",
         force_reindex: bool = False,
     ) -> Dict[str, Any]:
-        # Validate start URL first so callers get immediate SSRF error
         clean_start = validate_url_ssrf(start_url, dns_resolver=self.dns_resolver)
         eff_depth = max(0, min(int(max_depth), MAX_DEPTH_CAP))
         eff_pages = max(1, min(int(max_pages), MAX_PAGES_CAP))
 
         start_parsed = urllib.parse.urlsplit(clean_start)
         start_host = (start_parsed.hostname or "").lower()
+        allowed_host = start_host if same_domain_only else None
         start_origin = f"{start_parsed.scheme}://{start_parsed.netloc}"
-        robots = self._load_robots(start_origin) if respect_robots_txt else None
+        robots = self._load_robots(start_origin, allowed_host=allowed_host) if respect_robots_txt else None
 
         queue: deque[Tuple[str, int]] = deque([(urllib.parse.urldefrag(clean_start)[0], 0)])
         visited: set[str] = set()
@@ -303,7 +368,7 @@ class WebUrlCrawler:
                     results.append({"source_uri": validated_url, "status": "disallowed_by_robots"})
                     continue
 
-                page = self._fetch_with_ssrf_redirects(validated_url)
+                page = self._fetch_with_ssrf_redirects(validated_url, allowed_host=allowed_host)
                 if page.status_code != 200:
                     failed += 1
                     results.append({"source_uri": page.url, "status": "http_error", "status_code": page.status_code})

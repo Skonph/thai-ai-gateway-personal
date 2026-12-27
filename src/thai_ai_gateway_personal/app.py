@@ -1,14 +1,19 @@
-"""FastAPI entrypoint for Thai AI Gateway Personal Edition."""
+"""FastAPI entrypoint for Thai AI Gateway Personal Edition (Hardened)."""
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
+import secrets
+import urllib.parse
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
-from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi import Cookie, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from thai_ai_gateway.api import create_admin_router, create_gateway_router
 from thai_ai_gateway.api.gateway_routes import ChatCompletionsRequest, RagChunkIn
 from thai_ai_gateway.pipeline import GatewayPipeline, GatewayPipelineError
@@ -35,6 +40,9 @@ from .rag import (
 from .rag.web_crawler import DnsResolverFn, HttpFetchFn
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+SESSION_COOKIE_NAME = "tgwp_session"
+_MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+_ALLOWED_LOCAL_ORIGINS = {"127.0.0.1", "localhost", "thai-ai-gateway-personal"}
 
 
 class CrawlPathRequest(BaseModel):
@@ -85,7 +93,7 @@ class FeedbackPrepareRequest(BaseModel):
 
 
 def _bootstrap_personal_identity(pipeline: Any, settings: PersonalSettings) -> str:
-    """Auto-provision a single local personal user, OU, and virtual API key (0600)."""
+    """Auto-provision a single least-privilege (`member`) local user, OU, and virtual API key (0600)."""
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     ou_id = "ou-personal"
     user_id = "personal-owner"
@@ -100,11 +108,12 @@ def _bootstrap_personal_identity(pipeline: Any, settings: PersonalSettings) -> s
         rpm_limit=600,
         allowed_models=["*"],
     )
+    # Least privilege: personal chat/crawler key uses role="member", NOT "admin"
     pipeline.store.upsert_user(
         user_id=user_id,
         ou_id=ou_id,
         display_name="Personal User",
-        role="admin",
+        role="member",
         daily_token_limit=5_000_000,
         monthly_token_limit=100_000_000,
         daily_budget_usd=500.0,
@@ -136,13 +145,35 @@ def _configure_policy_bundle(pipeline: Any, settings: PersonalSettings) -> Dict[
         tp_policy["enforce_inbound"] = True
         tp_policy["enforce_outbound"] = True
         pipeline.store.set_policy("threat_packs_policy", tp_policy)
-        # Attempt reload into pipeline ThreatPackRegistry if supported
         if hasattr(pipeline.threat_packs, "reload"):
             try:
                 pipeline.threat_packs.reload(str(manifest_path), verify_checksums=True)
             except Exception:
                 pass
     return verify_policy_bundle(settings.policy_dir)
+
+
+def _make_session_token(signing_secret: bytes) -> str:
+    nonce = secrets.token_hex(16)
+    sig = hmac.new(signing_secret, nonce.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{nonce}.{sig}"
+
+
+def _verify_session_token(token: str, signing_secret: bytes) -> bool:
+    if not token or "." not in token:
+        return False
+    nonce, sig = token.split(".", 1)
+    if not nonce or not sig:
+        return False
+    expected = hmac.new(signing_secret, nonce.encode("utf-8"), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(sig, expected)
+
+
+def _is_safe_local_origin(origin_header: str) -> bool:
+    parsed = urllib.parse.urlsplit(origin_header.strip())
+    if parsed.scheme.lower() not in ("http", "https"):
+        return False
+    return (parsed.hostname or "").lower() in _ALLOWED_LOCAL_ORIGINS
 
 
 def create_personal_app(
@@ -182,9 +213,15 @@ def create_personal_app(
 
     personal_key = _bootstrap_personal_identity(pipeline, cfg)
     policy_verification = _configure_policy_bundle(pipeline, cfg)
+    session_secret = hashlib.sha256(f"tgwp-session:{personal_key}".encode("utf-8")).digest()
 
     kb_store = LocalKBStore(cfg.kb_db_path)
-    local_crawler = LocalPathCrawler(kb_store, pipeline, allowed_roots=cfg.allowed_crawl_roots)
+    local_crawler = LocalPathCrawler(
+        kb_store,
+        pipeline,
+        allowed_roots=cfg.allowed_crawl_roots,
+        excluded_roots=[cfg.data_dir],
+    )
     web_crawler = WebUrlCrawler(kb_store, pipeline, http_fetcher=http_fetcher, dns_resolver=dns_resolver)
 
     app.state.personal_settings = cfg
@@ -194,8 +231,49 @@ def create_personal_app(
     app.state.local_crawler = local_crawler
     app.state.web_crawler = web_crawler
 
-    # Extract core /v1/chat/completions handler and remove /v1/models + /v1/chat/completions
-    # from the core APIRouter cleanly (compatible across all FastAPI versions incl. 0.168+ _IncludedRouter).
+    # TGWP-F-01: DNS rebinding defense via TrustedHostMiddleware
+    app.add_middleware(
+        TrustedHostMiddleware,
+        allowed_hosts=["127.0.0.1", "localhost", "thai-ai-gateway-personal", "testserver"],
+    )
+
+    # TGWP-F-01 & TGWP-F-04: CSRF protection + strict browser security headers
+    @app.middleware("http")
+    async def security_and_csrf_middleware(request: Request, call_next: Any) -> Any:
+        if request.method in _MUTATING_METHODS:
+            sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+            if sec_fetch_site == "cross-site":
+                return JSONResponse(status_code=403, content={"detail": "Forbidden: cross-site request blocked"})
+            origin = (request.headers.get("origin") or "").strip()
+            if origin and not _is_safe_local_origin(origin):
+                return JSONResponse(status_code=403, content={"detail": "Forbidden: untrusted Origin header"})
+
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'"
+        )
+        return response
+
+    def _require_auth(authorization: str, session_cookie: str) -> str:
+        """Require explicit Bearer virtual key OR valid HttpOnly SameSite=Strict session cookie."""
+        token = (authorization or "").strip()
+        if token:
+            auth_ctx = pipeline.broker.authenticate_key(token)
+            if not auth_ctx:
+                raise HTTPException(status_code=401, detail="Invalid or revoked virtual API key")
+            return token if token.startswith("Bearer ") else f"Bearer {token}"
+        if session_cookie and _verify_session_token(session_cookie, session_secret):
+            return f"Bearer {personal_key}"
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required. Open /personal for a browser session or pass Authorization: Bearer <personal_key>.",
+        )
+
+    # Extract core /v1/chat/completions handler and replace /v1/models + /v1/chat/completions cleanly
     gateway_router = create_gateway_router(pipeline)
     core_chat_handler = None
     filtered_routes = []
@@ -210,27 +288,42 @@ def create_personal_app(
         filtered_routes.append(r)
     gateway_router.routes = filtered_routes
 
-    def _auth_or_personal_default(auth_header: str) -> str:
-        # Convenience for localhost personal UI while still accepting explicit Bearer keys
-        return auth_header.strip() if auth_header and auth_header.strip() else f"Bearer {personal_key}"
-
     @app.get("/", include_in_schema=False)
     @app.get("/personal", include_in_schema=False)
     def personal_console() -> FileResponse:
-        return FileResponse(STATIC_DIR / "personal.html")
+        resp = FileResponse(STATIC_DIR / "personal.html")
+        resp.set_cookie(
+            key=SESSION_COOKIE_NAME,
+            value=_make_session_token(session_secret),
+            httponly=True,
+            samesite="strict",
+            path="/",
+        )
+        return resp
+
+    @app.get("/static/personal.js", include_in_schema=False)
+    def personal_js() -> FileResponse:
+        return FileResponse(STATIC_DIR / "personal.js", media_type="application/javascript")
 
     @app.get("/v1/models")
-    def personal_list_models() -> Dict[str, Any]:
+    def personal_list_models(
+        authorization: str = Header(default=""),
+        tgwp_session: str = Cookie(default=""),
+    ) -> Dict[str, Any]:
+        _require_auth(authorization, tgwp_session)
         return {"object": "list", "data": list_personal_models(cfg)}
 
     if core_chat_handler is not None:
+
         @app.post("/v1/chat/completions")
         def personal_chat_completions(
             req: ChatCompletionsRequest,
             request: Request,
             authorization: str = Header(default=""),
+            tgwp_session: str = Cookie(default=""),
             x_gateway_function: str = Header(default=""),
         ) -> Any:
+            auth_header = _require_auth(authorization, tgwp_session)
             effective_req = req
             last_user = next((m.content for m in reversed(req.messages) if m.role == "user"), "")
             wants_rag = (req.model == "personal-rag" or cfg.auto_inject_kb) and not is_openwebui_utility_prompt(last_user)
@@ -261,7 +354,7 @@ def create_personal_app(
             return core_chat_handler(
                 req=effective_req,
                 request=request,
-                authorization=_auth_or_personal_default(authorization),
+                authorization=auth_header,
                 x_gateway_function=x_gateway_function,
             )
 
@@ -269,7 +362,11 @@ def create_personal_app(
     app.include_router(create_admin_router(pipeline))
 
     @app.get("/v1/personal/status")
-    def personal_status() -> Dict[str, Any]:
+    def personal_status(
+        authorization: str = Header(default=""),
+        tgwp_session: str = Cookie(default=""),
+    ) -> Dict[str, Any]:
+        _require_auth(authorization, tgwp_session)
         pv = verify_policy_bundle(cfg.policy_dir)
         kb_stats = kb_store.stats()
         audit_logs = pipeline.store.query_traffic_logs(limit=1000)
@@ -296,7 +393,12 @@ def create_personal_app(
         }
 
     @app.get("/v1/personal/policies/readable")
-    def readable_policies(lang: str = Query(default="en")) -> Dict[str, Any]:
+    def readable_policies(
+        lang: str = Query(default="en"),
+        authorization: str = Header(default=""),
+        tgwp_session: str = Cookie(default=""),
+    ) -> Dict[str, Any]:
+        _require_auth(authorization, tgwp_session)
         audit_logs = pipeline.store.query_traffic_logs(limit=1000)
         return build_readable_policy_report(
             policy_dir=cfg.policy_dir,
@@ -308,11 +410,20 @@ def create_personal_app(
         )
 
     @app.get("/v1/kb/documents")
-    def kb_list_documents() -> Dict[str, Any]:
+    def kb_list_documents(
+        authorization: str = Header(default=""),
+        tgwp_session: str = Cookie(default=""),
+    ) -> Dict[str, Any]:
+        _require_auth(authorization, tgwp_session)
         return {"documents": kb_store.list_documents(), "stats": kb_store.stats()}
 
     @app.delete("/v1/kb/documents/{doc_id}")
-    def kb_delete_document(doc_id: str) -> Dict[str, Any]:
+    def kb_delete_document(
+        doc_id: str,
+        authorization: str = Header(default=""),
+        tgwp_session: str = Cookie(default=""),
+    ) -> Dict[str, Any]:
+        _require_auth(authorization, tgwp_session)
         deleted = kb_store.delete_document(doc_id)
         if not deleted:
             raise HTTPException(status_code=404, detail=f"Document not found: {doc_id}")
@@ -322,11 +433,13 @@ def create_personal_app(
     def kb_crawl_path(
         req: CrawlPathRequest,
         authorization: str = Header(default=""),
+        tgwp_session: str = Cookie(default=""),
     ) -> Dict[str, Any]:
+        auth_header = _require_auth(authorization, tgwp_session)
         try:
             return local_crawler.crawl_path(
                 target_path=req.path,
-                authorization_header=_auth_or_personal_default(authorization),
+                authorization_header=auth_header,
                 strategy=req.strategy,
                 recursive=req.recursive,
                 force_reindex=req.force_reindex,
@@ -343,11 +456,13 @@ def create_personal_app(
     def kb_crawl_url(
         req: CrawlUrlRequest,
         authorization: str = Header(default=""),
+        tgwp_session: str = Cookie(default=""),
     ) -> Dict[str, Any]:
+        auth_header = _require_auth(authorization, tgwp_session)
         try:
             return web_crawler.crawl_url(
                 start_url=req.url,
-                authorization_header=_auth_or_personal_default(authorization),
+                authorization_header=auth_header,
                 max_depth=req.max_depth,
                 max_pages=req.max_pages,
                 same_domain_only=req.same_domain_only,
@@ -362,12 +477,22 @@ def create_personal_app(
             raise HTTPException(status_code=code, detail=str(exc))
 
     @app.post("/v1/kb/search")
-    def kb_search(req: KbSearchRequest) -> Dict[str, Any]:
+    def kb_search(
+        req: KbSearchRequest,
+        authorization: str = Header(default=""),
+        tgwp_session: str = Cookie(default=""),
+    ) -> Dict[str, Any]:
+        _require_auth(authorization, tgwp_session)
         hits = kb_store.search(req.query, top_k=req.top_k)
         return {"query": req.query, "count": len(hits), "hits": hits}
 
     @app.post("/v1/personal/companion/prepare")
-    def companion_prepare(req: CompanionPrepareRequest) -> Dict[str, Any]:
+    def companion_prepare(
+        req: CompanionPrepareRequest,
+        authorization: str = Header(default=""),
+        tgwp_session: str = Cookie(default=""),
+    ) -> Dict[str, Any]:
+        _require_auth(authorization, tgwp_session)
         try:
             return prepare_safe_web_prompt(
                 prompt=req.prompt,
@@ -382,11 +507,21 @@ def create_personal_app(
             raise HTTPException(status_code=400, detail=str(exc))
 
     @app.post("/v1/personal/companion/verify")
-    def companion_verify(req: CompanionVerifyRequest) -> Dict[str, Any]:
+    def companion_verify(
+        req: CompanionVerifyRequest,
+        authorization: str = Header(default=""),
+        tgwp_session: str = Cookie(default=""),
+    ) -> Dict[str, Any]:
+        _require_auth(authorization, tgwp_session)
         return verify_web_response(response_text=req.response_text, pipeline=pipeline)
 
     @app.post("/v1/personal/feedback/prepare")
-    def feedback_prepare(req: FeedbackPrepareRequest) -> Dict[str, Any]:
+    def feedback_prepare(
+        req: FeedbackPrepareRequest,
+        authorization: str = Header(default=""),
+        tgwp_session: str = Cookie(default=""),
+    ) -> Dict[str, Any]:
+        _require_auth(authorization, tgwp_session)
         try:
             pv = verify_policy_bundle(cfg.policy_dir)
             return prepare_feedback_submission(
@@ -403,7 +538,11 @@ def create_personal_app(
             raise HTTPException(status_code=400, detail=str(exc))
 
     @app.get("/v1/personal/setup-prompt")
-    def get_setup_prompt() -> JSONResponse:
+    def get_setup_prompt(
+        authorization: str = Header(default=""),
+        tgwp_session: str = Cookie(default=""),
+    ) -> JSONResponse:
+        _require_auth(authorization, tgwp_session)
         prompt_file = Path(__file__).resolve().parents[2] / "AI_INSTALL_PROMPT.md"
         text = prompt_file.read_text(encoding="utf-8") if prompt_file.exists() else ""
         return JSONResponse({"filename": "AI_INSTALL_PROMPT.md", "content": text})

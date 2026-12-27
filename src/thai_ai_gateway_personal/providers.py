@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any, Callable, Dict, List, Optional
 
@@ -31,6 +32,9 @@ def _default_http_post_json(
     headers: Dict[str, str],
     timeout: float = 30.0,
 ) -> Dict[str, Any]:
+    parsed = urllib.parse.urlsplit((url or "").strip())
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
+        raise ValueError(f"Disallowed provider URL scheme '{parsed.scheme}'. Only http/https are permitted.")
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req_headers = {"Content-Type": "application/json", **headers}
     req = urllib.request.Request(url, data=body, headers=req_headers, method="POST")
@@ -166,6 +170,9 @@ class PersonalHybridInvoker:
         tier: str,
     ) -> ProviderResult:
         target = self._resolve_target(model)
+        # Honor Thailand PDPA residency pin (tier1) — never egress to global cloud endpoints
+        if (tier or "").lower() == "tier1" and target in ("openrouter", "openai", "true_ai_hub", "tencent_tokenhub"):
+            target = "ollama"
         s = self.settings
 
         if target == "ollama":

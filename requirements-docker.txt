@@ -1,0 +1,7 @@
+# Exact CI-verified runtime dependency pins for reproducible Docker builds (TGWP-F-03).
+# Aligned with thai-ai-gateway v1.5.1 CI run 51933220186.
+fastapi==0.168.5
+uvicorn[standard]==0.58.0
+pydantic==2.14.4
+httpx==0.29.0
+boto3==1.45.8

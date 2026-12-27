@@ -3,7 +3,9 @@
 Safety invariants:
   - Resolves symlinks strictly (`Path.resolve(strict=True)`) and verifies `is_relative_to`
     against user-approved `allowed_roots`.
+  - Explicitly excludes `data_dir` (SQLite DBs, `personal_key.txt`, feedback drafts).
   - Hard-blocks sensitive credential/key directories and files regardless of allowlist.
+  - Checks file size and stream-reads at most `MAX_FILE_CHARS` characters to prevent OOM.
   - Runs every extracted file through `pipeline.prepare_ingestion_chunks()` with PDPA masking
     and `policy-v1.0.0` + prompt-injection screening before storing any chunk.
 """
@@ -13,11 +15,12 @@ from __future__ import annotations
 import hashlib
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Sequence
 
 from .kb_store import LocalKBStore
 
 MAX_FILE_CHARS = 200_000
+MAX_FILE_BYTES = 10 * 1024 * 1024  # 10 MB safety cap before opening
 MAX_FILES_PER_CRAWL = 200
 SUPPORTED_EXTENSIONS = {".md", ".txt", ".csv", ".json", ".html", ".htm", ".pdf"}
 
@@ -27,18 +30,25 @@ BLOCKED_PATH_PARTS = {
     ".gnupg",
     ".kube",
     ".git",
+    ".docker",
     "keychain",
     "keychains",
 }
 BLOCKED_FILENAMES = {
     ".env",
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
     "id_rsa",
     "id_ed25519",
     "id_ecdsa",
     "credentials",
     "authorized_keys",
+    "personal_key.txt",
+    "gateway.db",
+    "personal_kb.db",
 }
-BLOCKED_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".keystore"}
+BLOCKED_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".keystore", ".db", ".sqlite", ".sqlite3", ".db-wal", ".db-shm"}
 
 
 class _PlainTextHTMLParser(HTMLParser):
@@ -66,12 +76,14 @@ class _PlainTextHTMLParser(HTMLParser):
 
 
 def _is_sensitive_path(path: Path) -> bool:
-    for part in path.parts:
-        low = part.lower()
+    parts_low = [p.lower() for p in path.parts]
+    for low in parts_low:
         if low in BLOCKED_PATH_PARTS:
             return True
     name_low = path.name.lower()
     if name_low in BLOCKED_FILENAMES or name_low.startswith(".env."):
+        return True
+    if name_low == "config.json" and any(p in (".docker", ".kube") for p in parts_low):
         return True
     if path.suffix.lower() in BLOCKED_SUFFIXES:
         return True
@@ -81,6 +93,10 @@ def _is_sensitive_path(path: Path) -> bool:
 
 
 def _extract_file_text(path: Path) -> str:
+    size_bytes = path.stat().st_size
+    if size_bytes > MAX_FILE_BYTES:
+        raise ValueError(f"File exceeds {MAX_FILE_BYTES // (1024 * 1024)} MB safety limit: {path.name}")
+
     ext = path.suffix.lower()
     if ext == ".pdf":
         try:
@@ -90,10 +106,18 @@ def _extract_file_text(path: Path) -> str:
                 "PDF support requires optional dependency 'pypdf'. Install with: pip install 'thai-ai-gateway-personal[pdf]'"
             ) from exc
         reader = PdfReader(str(path))
-        pages = [p.extract_text() or "" for p in reader.pages]
-        return "\n\n".join(pages)[:MAX_FILE_CHARS]
+        chunks: List[str] = []
+        total = 0
+        for page in reader.pages:
+            piece = page.extract_text() or ""
+            chunks.append(piece)
+            total += len(piece)
+            if total >= MAX_FILE_CHARS:
+                break
+        return "\n\n".join(chunks)[:MAX_FILE_CHARS]
 
-    raw = path.read_text(encoding="utf-8", errors="replace")
+    with path.open("r", encoding="utf-8", errors="replace") as fh:
+        raw = fh.read(MAX_FILE_CHARS)
     if ext in (".html", ".htm"):
         parser = _PlainTextHTMLParser()
         parser.feed(raw)
@@ -109,10 +133,21 @@ class LocalPathCrawler:
         kb_store: LocalKBStore,
         pipeline: Any,
         allowed_roots: Sequence[Path],
+        excluded_roots: Sequence[Path] = (),
     ) -> None:
         self.kb_store = kb_store
         self.pipeline = pipeline
         self.allowed_roots: List[Path] = [Path(r).expanduser().resolve() for r in allowed_roots]
+        self.excluded_roots: List[Path] = [Path(r).expanduser().resolve() for r in excluded_roots]
+
+    def _is_excluded(self, path: Path) -> bool:
+        for ex in self.excluded_roots:
+            try:
+                if path.is_relative_to(ex):
+                    return True
+            except ValueError:
+                continue
+        return False
 
     def validate_path(self, target_path: str | Path) -> Path:
         raw_str = str(target_path or "").strip()
@@ -122,7 +157,8 @@ class LocalPathCrawler:
         resolved = candidate.resolve(strict=False)
         if _is_sensitive_path(candidate) or _is_sensitive_path(resolved):
             raise PermissionError(f"Blocked sensitive path: {candidate.name}")
-        # Require membership inside at least one approved root
+        if self._is_excluded(resolved):
+            raise PermissionError(f"Blocked excluded internal gateway directory: {candidate.name}")
         allowed = False
         for root in self.allowed_roots:
             try:
@@ -137,9 +173,8 @@ class LocalPathCrawler:
             )
         if not resolved.exists():
             raise FileNotFoundError(f"Path does not exist: {raw_str}")
-        # Re-check strict resolved path for symlink escapes
         strict_resolved = resolved.resolve(strict=True)
-        if _is_sensitive_path(strict_resolved):
+        if _is_sensitive_path(strict_resolved) or self._is_excluded(strict_resolved):
             raise PermissionError(f"Blocked sensitive symlink target: {strict_resolved.name}")
         if not any(strict_resolved.is_relative_to(root) for root in self.allowed_roots):
             raise PermissionError("Symlink target escapes ALLOWED_CRAWL_ROOTS")
@@ -167,13 +202,13 @@ class LocalPathCrawler:
                     continue
                 if item.suffix.lower() not in SUPPORTED_EXTENSIONS:
                     continue
-                if _is_sensitive_path(item):
+                if _is_sensitive_path(item) or self._is_excluded(item.resolve(strict=False)):
                     continue
                 try:
                     real = item.resolve(strict=True)
                 except OSError:
                     continue
-                if _is_sensitive_path(real):
+                if _is_sensitive_path(real) or self._is_excluded(real):
                     continue
                 if not any(real.is_relative_to(root) for root in self.allowed_roots):
                     continue
