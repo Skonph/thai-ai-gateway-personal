@@ -1,0 +1,81 @@
+name: Automated Issue Triage
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  issues: write
+
+jobs:
+  triage:
+    name: Auto-Label & Parse Sanitized Diagnostics
+    runs-on: ubuntu-latest
+    steps:
+      - name: Triage newly opened issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const issue = context.payload.issue;
+            const title = String(issue.title || "");
+            const body = String(issue.body || "");
+            const existing = new Set((issue.labels || []).map((l) => l.name));
+
+            const labelsToAdd = [];
+            if (!existing.has("triage")) labelsToAdd.push("triage");
+            if (title.startsWith("[Bug]") && !existing.has("bug")) labelsToAdd.push("bug");
+            if (title.startsWith("[Policy]") && !existing.has("policy-proposal")) labelsToAdd.push("policy-proposal");
+            if (title.startsWith("[Feature]") && !existing.has("enhancement")) labelsToAdd.push("enhancement");
+
+            if (labelsToAdd.length > 0) {
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                labels: labelsToAdd,
+              });
+            }
+
+            // Safely parse Zero-PII Sanitized Diagnostics JSON block if present
+            let diagSummary = "";
+            const match = body.match(/```json\s*\n([\s\S]*?)\n```/);
+            if (match && match[1]) {
+              try {
+                const parsed = JSON.parse(match[1]);
+                const allowKeys = [
+                  "personal_version",
+                  "core_gateway_version",
+                  "policy_bundle_version",
+                  "policy_checksum_valid",
+                  "llm_mode",
+                  "os_platform",
+                  "python_version",
+                ];
+                const rows = allowKeys
+                  .filter((k) => Object.prototype.hasOwnProperty.call(parsed, k))
+                  .map((k) => `- \`${k}\`: \`${String(parsed[k]).slice(0, 64)}\``);
+                if (rows.length > 0) {
+                  diagSummary = `\n\n### Parsed Diagnostics\n${rows.join("\n")}`;
+                }
+              } catch (_) {
+                // Ignore malformed JSON blocks safely
+              }
+            }
+
+            const isBug = existing.has("bug") || labelsToAdd.includes("bug");
+            const isPolicy = existing.has("policy-proposal") || labelsToAdd.includes("policy-proposal");
+            let nextSteps = "We have tagged this issue as `triage` and will review it for the next milestone.";
+            if (isBug) {
+              nextSteps =
+                "We have tagged this bug report as `triage`. To help us reproduce faster, please paste the output of `python3 scripts/verify_setup.py` (never include API keys or personal documents).";
+            } else if (isPolicy) {
+              nextSteps =
+                "We have tagged this policy feedback as `triage`. Policy-as-Code changes are validated against the upstream `thai-ai-gateway` rule pack eval gate (`policy-v*`) before syncing to Personal Edition.";
+            }
+
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issue.number,
+              body: `Thanks for reporting this to **Thai AI Gateway Personal Edition**!\n\n${nextSteps}${diagSummary}`,
+            });
