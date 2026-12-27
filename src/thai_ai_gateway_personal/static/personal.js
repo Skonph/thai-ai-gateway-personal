@@ -104,15 +104,21 @@ function renderFinopsData(data) {
   document.getElementById("finIqScore").textContent = Number(iqTel.avg_score ?? 1.0).toFixed(2);
   document.getElementById("finIqChars").textContent = `${esc(iqTel.total_chars_saved || 0)} noise chars cleaned`;
 
-  const mRows = (data.by_model || []).map((m) => `
+  const mRows = (data.by_model || []).map((m) => {
+    const bt = m.billing_type || "cloud_billed";
+    const badge = bt === "local_free"
+      ? `<span class="pill ok">Local ($0)</span>`
+      : (bt === "simulated_demo" ? `<span class="pill warn">Demo ($0)</span>` : `<span class="pill blue">Cloud</span>`);
+    return `
     <tr>
-      <td>${esc(m.provider)}</td>
+      <td>${esc(m.provider)} ${badge}</td>
       <td><code>${esc(m.model)}</code></td>
       <td>${esc(m.requests)}</td>
       <td>${esc(m.total_tokens)}</td>
       <td>$${Number(m.cost_usd || 0).toFixed(6)}</td>
       <td>฿${Number(m.cost_thb || 0).toFixed(4)}</td>
-    </tr>`).join("");
+    </tr>`;
+  }).join("");
   document.getElementById("finModelsBody").innerHTML =
     mRows || `<tr><td colspan="6" class="sub">No usage recorded yet. Send a chat message to populate chargeback.</td></tr>`;
 

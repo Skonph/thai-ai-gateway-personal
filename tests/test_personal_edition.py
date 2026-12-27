@@ -592,6 +592,14 @@ class TestPersonalEdition(unittest.TestCase):
         )
         self.assertEqual(len(s_def["optimizer_stages"]), 6)
 
+        # Local Ollama and Demo rows must report $0.00 / ฿0.00 and accurate billing_type
+        self.assertTrue(s_def["by_model"], "Expected at least one model row")
+        for row in s_def["by_model"]:
+            if "Local Ollama" in row["provider"]:
+                self.assertEqual(row["billing_type"], "local_free")
+                self.assertEqual(row["cost_usd"], 0.0)
+                self.assertEqual(row["cost_thb"], 0.0)
+
         # Update custom exchange rate (36.0) & toggle settings
         r_upd = client.put(
             "/v1/personal/optimizer/settings",

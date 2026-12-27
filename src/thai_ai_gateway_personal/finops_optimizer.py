@@ -166,13 +166,42 @@ def _extract_input_quality_telemetry(pipeline: Any) -> Dict[str, Any]:
     }
 
 
+def _classify_billing_type(provider: str) -> str:
+    low = (provider or "").lower()
+    if "(offline/demo)" in low or "(set " in low or "personal local demo" in low:
+        return "simulated_demo"
+    if "local ollama" in low:
+        return "local_free"
+    return "cloud_billed"
+
+
 def build_personal_finops_summary(pipeline: Any, settings: PersonalSettings) -> Dict[str, Any]:
     """Compute real-time USD & THB chargeback, % saving vs unoptimized baseline, and active toggles."""
     agg = pipeline.store.get_finops_aggregations()
     totals = agg.get("totals") or {}
     rate, is_custom = get_active_thb_per_usd(pipeline, settings)
 
-    actual_cost_usd = round(float(totals.get("cost_usd") or 0.0), 6)
+    by_model = []
+    real_cloud_cost_usd = 0.0
+    for row in agg.get("by_model") or []:
+        prov = str(row.get("provider") or "")
+        billing_type = _classify_billing_type(prov)
+        raw_usd = float(row.get("cost_usd") or 0.0)
+        c_usd = 0.0 if billing_type != "cloud_billed" else round(raw_usd, 6)
+        real_cloud_cost_usd += c_usd
+        by_model.append(
+            {
+                "provider": prov,
+                "model": str(row.get("model") or ""),
+                "billing_type": billing_type,
+                "requests": int(row.get("requests") or 0),
+                "total_tokens": int(row.get("total_tokens") or 0),
+                "cost_usd": c_usd,
+                "cost_thb": round(c_usd * rate, 4),
+            }
+        )
+
+    actual_cost_usd = round(real_cloud_cost_usd, 6)
     cost_saved_usd = round(float(totals.get("cost_saved_usd") or 0.0), 6)
     baseline_cost_usd = round(actual_cost_usd + cost_saved_usd, 6)
 
@@ -190,20 +219,6 @@ def build_personal_finops_summary(pipeline: Any, settings: PersonalSettings) -> 
     cache_hits = int(totals.get("cache_hits") or 0)
     requests = int(totals.get("requests") or 0)
     cache_hit_rate_pct = round((cache_hits / requests) * 100.0, 2) if requests > 0 else 0.0
-
-    by_model = []
-    for row in agg.get("by_model") or []:
-        c_usd = round(float(row.get("cost_usd") or 0.0), 6)
-        by_model.append(
-            {
-                "provider": str(row.get("provider") or ""),
-                "model": str(row.get("model") or ""),
-                "requests": int(row.get("requests") or 0),
-                "total_tokens": int(row.get("total_tokens") or 0),
-                "cost_usd": c_usd,
-                "cost_thb": round(c_usd * rate, 4),
-            }
-        )
 
     opt_pol = dict(pipeline.store.get_policy("optimizer_policy") or {})
     iq_pol = merge_input_quality_policy(pipeline.store.get_policy("input_quality_policy"))

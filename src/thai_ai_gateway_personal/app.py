@@ -222,6 +222,17 @@ def create_personal_app(
         provider_invoker=invoker,
         threat_packs=threat_packs,
     )
+    # Register Local Ollama at $0.00 / 1M tokens so future offline calls log exact zero cost
+    for ollama_key in {cfg.ollama_model_id, "local-ollama", "ollama"}:
+        if ollama_key:
+            pipeline.pricing.models[ollama_key] = {
+                "provider": "ollama",
+                "tier": "tier1",
+                "input_per_1m_usd": 0.0,
+                "output_per_1m_usd": 0.0,
+                "capability": "standard",
+                "reliability_score": 0.95,
+            }
 
     app = FastAPI(
         title="Thai AI Gateway — Personal Edition",
