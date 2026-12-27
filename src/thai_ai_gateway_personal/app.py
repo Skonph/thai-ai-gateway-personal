@@ -23,6 +23,11 @@ from . import __core_gateway_pin__, __version__
 from .companion import prepare_safe_web_prompt, verify_web_response
 from .config import PersonalSettings
 from .feedback import prepare_feedback_submission
+from .finops_optimizer import (
+    build_personal_finops_summary,
+    preview_lossless_optimization,
+    update_personal_optimizer_settings,
+)
 from .policy_transparency import (
     build_readable_policy_report,
     format_policy_footer,
@@ -95,6 +100,20 @@ class FeedbackPrepareRequest(BaseModel):
     description: str = Field(..., min_length=5, max_length=5000)
     rule_id: Optional[str] = Field(default=None, max_length=128)
     include_diagnostics: bool = True
+
+
+class OptimizerSettingsUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    optimizer: Optional[Dict[str, bool]] = None
+    input_quality: Optional[Dict[str, bool]] = None
+    thb_per_usd: Optional[float] = Field(default=None, ge=1.0, le=1000.0)
+    reset_exchange_rate: bool = False
+
+
+class OptimizerPreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(..., min_length=1, max_length=50_000)
+    model: str = Field(default="apac.amazon.nova-lite-v1:0", max_length=128)
 
 
 def _bootstrap_personal_identity(pipeline: Any, settings: PersonalSettings) -> str:
@@ -559,6 +578,50 @@ def create_personal_app(
                 pipeline=pipeline,
                 rule_id=req.rule_id,
                 include_diagnostics=req.include_diagnostics,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/v1/personal/finops/summary")
+    def personal_finops_summary(
+        authorization: str = Header(default=""),
+        tgwp_session: str = Cookie(default=""),
+    ) -> Dict[str, Any]:
+        _require_auth(authorization, tgwp_session)
+        return build_personal_finops_summary(pipeline, cfg)
+
+    @app.put("/v1/personal/optimizer/settings")
+    def personal_optimizer_settings(
+        req: OptimizerSettingsUpdateRequest,
+        authorization: str = Header(default=""),
+        tgwp_session: str = Cookie(default=""),
+    ) -> Dict[str, Any]:
+        _require_auth(authorization, tgwp_session)
+        try:
+            return update_personal_optimizer_settings(
+                pipeline,
+                cfg,
+                optimizer_updates=req.optimizer,
+                input_quality_updates=req.input_quality,
+                thb_per_usd=req.thb_per_usd,
+                reset_exchange_rate=req.reset_exchange_rate,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/v1/personal/optimizer/preview")
+    def personal_optimizer_preview(
+        req: OptimizerPreviewRequest,
+        authorization: str = Header(default=""),
+        tgwp_session: str = Cookie(default=""),
+    ) -> Dict[str, Any]:
+        _require_auth(authorization, tgwp_session)
+        try:
+            return preview_lossless_optimization(
+                text=req.text,
+                pipeline=pipeline,
+                settings=cfg,
+                model=req.model,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))

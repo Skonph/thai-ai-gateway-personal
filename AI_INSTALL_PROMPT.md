@@ -26,7 +26,7 @@ Do **not** overwhelm the user with technical jargon. Ask only:
    - Default is only `./knowledge_base/`. Never add `~/.ssh`, `~/.aws`, or the entire home directory!
 
 ### Step 3 — Configure & Launch
-1. Copy `.env.example` to `.env` and fill in the user's choice (`PERSONAL_LLM_MODE`, optional API key, and `ALLOWED_CRAWL_ROOTS`). Never echo or commit API keys.
+1. Copy `.env.example` to `.env` and fill in the user's choice (`PERSONAL_LLM_MODE`, optional API key, and `ALLOWED_CRAWL_ROOTS`). Never echo or commit API keys. *(Optional: ask if they want a custom `THB_PER_USD` exchange rate for cost tracking — pressing Enter keeps the default `34.5`, changeable anytime in `/personal` → **FinOps & Optimizer**.)*
 2. **Local Ollama choice (when using offline or `tier1` PII-pinned answers):**
    - **On macOS (Apple Silicon — Recommended):** Install native Ollama (`brew install ollama && brew services start ollama && ollama pull qwen2.5:7b`) and set `OLLAMA_BASE_URL=http://host.docker.internal:11434` in `.env` so it uses Apple Metal GPU and full Mac RAM instead of a small Colima VM.
    - **On Linux / Windows (or Docker VM with ≥8 GB RAM):** Use `docker compose --profile ollama up -d --build` and set `OLLAMA_BASE_URL=http://ollama:11434`.

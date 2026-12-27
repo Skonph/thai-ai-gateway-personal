@@ -538,6 +538,105 @@ class TestPersonalEdition(unittest.TestCase):
         self.assertIn("ollama/ollama:0.40.26", compose_text)
         self.assertIn("host.docker.internal:host-gateway", compose_text)
 
+    def test_finops_optimizer_thb_rate_and_preview(self) -> None:
+        def fake_post(url: str, payload: Dict[str, Any], headers: Dict[str, str], _timeout: float) -> Dict[str, Any]:
+            return {
+                "model": payload["model"],
+                "choices": [{"message": {"content": "OK"}}],
+                "usage": {"prompt_tokens": 120, "completion_tokens": 40},
+            }
+
+        cfg = _make_settings(self.tmp_path, llm_mode="ollama", thb_per_usd=34.5)
+        app = create_personal_app(settings=cfg, http_post_fn=fake_post)
+        client = TestClient(app)
+        hdrs = _auth_headers(app)
+
+        # Auth & CSRF enforcement on all 3 new routes
+        self.assertEqual(client.get("/v1/personal/finops/summary").status_code, 401)
+        self.assertEqual(client.put("/v1/personal/optimizer/settings", json={"thb_per_usd": 36.0}).status_code, 401)
+        self.assertEqual(client.post("/v1/personal/optimizer/preview", json={"text": "hello"}).status_code, 401)
+        self.assertEqual(
+            client.put("/v1/personal/optimizer/settings", json={"thb_per_usd": 36.0}, headers={**hdrs, "Origin": "https://evil.example"}).status_code,
+            403,
+        )
+        # Strict extra="forbid"
+        self.assertEqual(
+            client.put("/v1/personal/optimizer/settings", json={"unknown_field": True}, headers=hdrs).status_code,
+            422,
+        )
+
+        # Trigger a chat with indented JSON so lossless optimizer saves tokens
+        messy_prompt = 'Please summarize:\n{\n    "product":    "Solar Panel",\n    "qty":    10,\n    "note":    "High   efficiency"\n}\n\n\nThank you!'
+        r_chat = client.post(
+            "/v1/chat/completions",
+            json={"model": "personal-auto", "messages": [{"role": "user", "content": messy_prompt}]},
+            headers=hdrs,
+        )
+        self.assertEqual(r_chat.status_code, 200, r_chat.text)
+
+        # Verify default THB/USD=34.5 chargeback & % saving structure
+        s_def = client.get("/v1/personal/finops/summary", headers=hdrs).json()
+        self.assertEqual(s_def["exchange_rate"]["thb_per_usd"], 34.5)
+        self.assertFalse(s_def["exchange_rate"]["is_custom"])
+        cb_def = s_def["chargeback"]
+        self.assertGreaterEqual(cb_def["requests"], 1)
+        self.assertAlmostEqual(
+            cb_def["baseline_cost_usd"],
+            cb_def["actual_cost_usd"] + cb_def["cost_saved_usd"],
+            places=6,
+        )
+        self.assertAlmostEqual(
+            cb_def["actual_cost_thb"],
+            round(cb_def["actual_cost_usd"] * 34.5, 4),
+            places=4,
+        )
+        self.assertEqual(len(s_def["optimizer_stages"]), 6)
+
+        # Update custom exchange rate (36.0) & toggle settings
+        r_upd = client.put(
+            "/v1/personal/optimizer/settings",
+            json={
+                "thb_per_usd": 36.0,
+                "optimizer": {"minify_json": True, "compact_whitespace": True},
+                "input_quality": {"normalize_thai_typography": True, "normalize_thai_digits": True},
+            },
+            headers=hdrs,
+        )
+        self.assertEqual(r_upd.status_code, 200, r_upd.text)
+        s_cust = r_upd.json()
+        self.assertEqual(s_cust["exchange_rate"]["thb_per_usd"], 36.0)
+        self.assertTrue(s_cust["exchange_rate"]["is_custom"])
+        self.assertTrue(s_cust["input_quality_policy"]["normalize_thai_digits"])
+        self.assertAlmostEqual(
+            s_cust["chargeback"]["actual_cost_thb"],
+            round(s_cust["chargeback"]["actual_cost_usd"] * 36.0, 4),
+            places=4,
+        )
+
+        # Live dry-run preview masks PII, cleans Thai + JSON, and computes % saving
+        prev = client.post(
+            "/v1/personal/optimizer/preview",
+            json={
+                "text": '<p>เเบบสอบถาม   เบอร์ 0944901963</p>\n{\n    "item":    "solar",\n    "qty":    2,\n    "desc":    "panel"\n}'
+            },
+            headers=hdrs,
+        )
+        self.assertEqual(prev.status_code, 200, prev.text)
+        pdata = prev.json()
+        self.assertNotIn("0944901963", pdata["before_text"])
+        self.assertIn("094***1963", pdata["after_text"])
+        self.assertIn("แบบสอบถาม", pdata["after_text"])
+        self.assertNotIn("<p>", pdata["after_text"])
+        self.assertGreater(pdata["tokens_saved"], 0)
+        self.assertGreater(pdata["token_savings_pct"], 0)
+        self.assertEqual(pdata["thb_per_usd"], 36.0)
+
+        # Reset exchange rate back to default (34.5)
+        r_rst = client.put("/v1/personal/optimizer/settings", json={"reset_exchange_rate": True}, headers=hdrs)
+        self.assertEqual(r_rst.status_code, 200)
+        self.assertEqual(r_rst.json()["exchange_rate"]["thb_per_usd"], 34.5)
+        self.assertFalse(r_rst.json()["exchange_rate"]["is_custom"])
+
     def test_clean_uninstall_script_dry_run_and_purge(self) -> None:
         import subprocess
         import sys

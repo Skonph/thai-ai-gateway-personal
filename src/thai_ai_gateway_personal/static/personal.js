@@ -31,6 +31,7 @@ function showTab(name) {
   const panel = document.getElementById("tab-" + name);
   if (panel) panel.classList.add("active");
   if (name === "policies") loadPolicies();
+  if (name === "finops") loadFinops();
   if (name === "kb") loadKbDocs();
 }
 
@@ -68,6 +69,154 @@ async function loadStatus() {
       <td>${esc(p.residency)}<br/><span class="pill ${p.configured ? "ok" : "warn"}">${p.configured ? "Ready" : "Key Optional"}</span></td>
     </tr>`).join("");
   document.getElementById("providersBody").innerHTML = rows;
+  loadFinops(true);
+}
+
+function renderFinopsData(data) {
+  const er = data.exchange_rate || { thb_per_usd: 34.5, default_thb_per_usd: 34.5, is_custom: false };
+  const cb = data.chargeback || {};
+  const rateMeta = document.getElementById("exchangeRateMeta");
+  if (rateMeta) {
+    rateMeta.textContent = `Exchange rate: 1 USD = ${Number(er.thb_per_usd).toFixed(2)} THB (${er.is_custom ? "custom" : "default"}) · Default: ${Number(er.default_thb_per_usd).toFixed(2)}`;
+  }
+  const rateInput = document.getElementById("thbRateInput");
+  if (rateInput && !rateInput.value) {
+    rateInput.placeholder = `${Number(er.default_thb_per_usd).toFixed(2)} (Enter for default)`;
+  }
+
+  const kpiSav = document.getElementById("kpiSavings");
+  const kpiSavSub = document.getElementById("kpiSavingsSub");
+  if (kpiSav) kpiSav.textContent = `${Number(cb.cost_savings_pct || 0).toFixed(1)}%`;
+  if (kpiSavSub) kpiSavSub.textContent = `$${Number(cb.cost_saved_usd || 0).toFixed(4)} / ฿${Number(cb.cost_saved_thb || 0).toFixed(2)}`;
+
+  document.getElementById("finActualUsd").textContent = `$${Number(cb.actual_cost_usd || 0).toFixed(4)}`;
+  document.getElementById("finActualThb").textContent = `฿${Number(cb.actual_cost_thb || 0).toFixed(2)} THB`;
+  document.getElementById("finBaselineUsd").textContent = `$${Number(cb.baseline_cost_usd || 0).toFixed(4)}`;
+  document.getElementById("finBaselineThb").textContent = `฿${Number(cb.baseline_cost_thb || 0).toFixed(2)} THB`;
+  document.getElementById("finSavedPct").textContent = `${Number(cb.cost_savings_pct || 0).toFixed(1)}%`;
+  document.getElementById("finSavedAmt").textContent = `$${Number(cb.cost_saved_usd || 0).toFixed(4)} / ฿${Number(cb.cost_saved_thb || 0).toFixed(2)} THB`;
+  document.getElementById("finTokensPct").textContent = `${Number(cb.token_savings_pct || 0).toFixed(1)}%`;
+  document.getElementById("finTokensSub").textContent = `${esc(cb.tokens_saved || 0)} / ${esc(cb.baseline_prompt_tokens || 0)} baseline tokens`;
+  document.getElementById("finCachePct").textContent = `${Number(cb.cache_hit_rate_pct || 0).toFixed(1)}%`;
+  document.getElementById("finReqSub").textContent = `${esc(cb.requests || 0)} requests (${esc(cb.cache_hits || 0)} hits)`;
+
+  const iqTel = (data.input_quality && data.input_quality.telemetry) || {};
+  document.getElementById("finIqScore").textContent = Number(iqTel.avg_score ?? 1.0).toFixed(2);
+  document.getElementById("finIqChars").textContent = `${esc(iqTel.total_chars_saved || 0)} noise chars cleaned`;
+
+  const mRows = (data.by_model || []).map((m) => `
+    <tr>
+      <td>${esc(m.provider)}</td>
+      <td><code>${esc(m.model)}</code></td>
+      <td>${esc(m.requests)}</td>
+      <td>${esc(m.total_tokens)}</td>
+      <td>$${Number(m.cost_usd || 0).toFixed(6)}</td>
+      <td>฿${Number(m.cost_thb || 0).toFixed(4)}</td>
+    </tr>`).join("");
+  document.getElementById("finModelsBody").innerHTML =
+    mRows || `<tr><td colspan="6" class="sub">No usage recorded yet. Send a chat message to populate chargeback.</td></tr>`;
+
+  document.getElementById("optStagesContainer").innerHTML = (data.optimizer_stages || []).map((s) => `
+    <label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:10px;font-weight:400;color:var(--ink)">
+      <input type="checkbox" data-opt-key="${esc(s.key)}" ${s.enabled ? "checked" : ""} style="width:auto;margin-top:4px" />
+      <span><strong>${esc(s.stage)}: ${esc(s.title_en)}</strong><br/><span class="sub">${esc(s.desc_en)}</span></span>
+    </label>`).join("");
+
+  document.getElementById("iqFlagsContainer").innerHTML = ((data.input_quality && data.input_quality.flags) || []).map((f) => `
+    <label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:10px;font-weight:400;color:var(--ink)">
+      <input type="checkbox" data-iq-key="${esc(f.key)}" ${f.enabled ? "checked" : ""} style="width:auto;margin-top:4px" />
+      <span><strong>${esc(f.title_en)}</strong><br/><span class="sub">${esc(f.desc_en)}</span></span>
+    </label>`).join("");
+}
+
+async function loadFinops(silent) {
+  const res = await fetch("/v1/personal/finops/summary", { credentials: "same-origin" });
+  if (!res.ok) return;
+  const data = await res.json();
+  renderFinopsData(data);
+  if (!silent) {
+    const el = document.getElementById("rateStatus");
+    if (el) el.textContent = "";
+  }
+}
+
+async function saveExchangeRate(forceReset) {
+  const el = document.getElementById("rateStatus");
+  const raw = (document.getElementById("thbRateInput").value || "").trim();
+  const payload = (forceReset || !raw)
+    ? { reset_exchange_rate: true }
+    : { thb_per_usd: parseFloat(raw) };
+  const res = await fetch("/v1/personal/optimizer/settings", {
+    method: "PUT",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    el.textContent = data.detail || "Invalid exchange rate (enter 1.0–1000.0)";
+    el.className = "toast err";
+    return;
+  }
+  renderFinopsData(data);
+  el.className = "toast";
+  el.textContent = `Applied 1 USD = ${Number(data.exchange_rate.thb_per_usd).toFixed(2)} THB (${data.exchange_rate.is_custom ? "custom" : "default"}).`;
+  if (forceReset || !raw) document.getElementById("thbRateInput").value = "";
+}
+
+async function saveOptimizerSettings() {
+  const optimizer = {};
+  document.querySelectorAll("input[data-opt-key]").forEach((cb) => {
+    optimizer[cb.dataset.optKey] = cb.checked;
+  });
+  const input_quality = {};
+  document.querySelectorAll("input[data-iq-key]").forEach((cb) => {
+    input_quality[cb.dataset.iqKey] = cb.checked;
+  });
+  const res = await fetch("/v1/personal/optimizer/settings", {
+    method: "PUT",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ optimizer, input_quality }),
+  });
+  const data = await res.json();
+  const el = document.getElementById("optSaveStatus");
+  if (!res.ok) {
+    el.textContent = data.detail || "Error saving settings";
+    el.className = "toast err";
+    return;
+  }
+  renderFinopsData(data);
+  el.className = "toast";
+  el.textContent = "Saved!";
+}
+
+async function previewOptimizer() {
+  const target = document.getElementById("optPreviewResult");
+  const text = (document.getElementById("optPreviewInput").value || "").trim();
+  if (!text) {
+    target.innerHTML = `<div class="err">Enter sample text first.</div>`;
+    return;
+  }
+  const res = await fetch("/v1/personal/optimizer/preview", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    target.innerHTML = `<div class="err">${esc(data.detail || "Preview failed")}</div>`;
+    return;
+  }
+  const ops = (data.operations_applied || []).join(", ") || "none needed";
+  target.innerHTML = `
+    <div class="pill ok">Saved ${esc(data.tokens_saved)} tokens (${Number(data.token_savings_pct).toFixed(1)}%) · $${Number(data.cost_saved_usd).toFixed(6)} / ฿${Number(data.cost_saved_thb).toFixed(4)} · PII masked: ${esc(data.pii_masked_count)}</div>
+    <div class="sub" style="margin-top:6px">Operations: <code>${esc(ops)}</code> · Quality Score: <code>${Number(data.input_quality_score).toFixed(2)}</code></div>
+    <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(280px,1fr));margin-top:8px">
+      <div><div class="sub">Before (PII-safe, ${esc(data.tokens_before)} tok)</div><pre>${esc(data.before_text)}</pre></div>
+      <div><div class="sub">After Lossless (${esc(data.tokens_after)} tok)</div><pre>${esc(data.after_text)}</pre></div>
+    </div>`;
 }
 
 async function loadPolicies() {
@@ -253,6 +402,10 @@ async function handleHashNavigation() {
     showTab("policies");
     return;
   }
+  if (hash === "#finops") {
+    showTab("finops");
+    return;
+  }
   if (hash.startsWith("#policy-")) {
     document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
     document.querySelectorAll("nav button").forEach((b) => {
@@ -281,6 +434,16 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("kbSearchBtn").addEventListener("click", searchKb);
   document.getElementById("prepareCompanionBtn").addEventListener("click", prepareCompanion);
   document.getElementById("prepareFeedbackBtn").addEventListener("click", prepareFeedback);
+  document.getElementById("applyRateBtn").addEventListener("click", () => saveExchangeRate(false));
+  document.getElementById("resetRateBtn").addEventListener("click", () => saveExchangeRate(true));
+  document.getElementById("thbRateInput").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      saveExchangeRate(false);
+    }
+  });
+  document.getElementById("saveOptBtn").addEventListener("click", saveOptimizerSettings);
+  document.getElementById("optPreviewBtn").addEventListener("click", previewOptimizer);
 
   document.addEventListener("click", (ev) => {
     const btn = ev.target.closest("button[data-action]");

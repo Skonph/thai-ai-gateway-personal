@@ -18,6 +18,7 @@ services:
       - PERSONAL_POLICY_DIR=/app/config/policy-v1.0.0
       - PERSONAL_PUBLIC_URL=${PERSONAL_PUBLIC_URL:-http://localhost:8000}
       - PERSONAL_SHOW_POLICY_FOOTER=${PERSONAL_SHOW_POLICY_FOOTER:-true}
+      - THB_PER_USD=${THB_PER_USD:-34.5}
       - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://ollama:11434}
       - OPENWEBUI_URL=http://localhost:3000
     extra_hosts:

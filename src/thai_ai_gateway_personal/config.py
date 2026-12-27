@@ -65,6 +65,7 @@ class PersonalSettings:
     openwebui_url: str = "http://localhost:3000"
     public_url: str = "http://localhost:8000"
     show_policy_footer: bool = True
+    thb_per_usd: float = 34.5
     personal_host: str = "127.0.0.1"
     personal_port: int = 8000
 
@@ -84,6 +85,12 @@ class PersonalSettings:
             if r not in seen:
                 seen.add(r)
                 deduped.append(r)
+        # Clamp/validate THB_PER_USD safely
+        try:
+            rate = float(self.thb_per_usd)
+        except (TypeError, ValueError):
+            rate = 34.5
+        self.thb_per_usd = round(rate, 4) if (1.0 <= rate <= 1000.0) else 34.5
         self.allowed_crawl_roots = deduped
 
     @property
@@ -107,6 +114,11 @@ class PersonalSettings:
         root = _repo_root()
         raw_roots = os.getenv("ALLOWED_CRAWL_ROOTS", "").strip()
         extra_roots = [Path(p.strip()) for p in raw_roots.split(",") if p.strip()]
+        raw_rate = os.getenv("THB_PER_USD", "").strip()
+        try:
+            parsed_rate = float(raw_rate) if raw_rate else 34.5
+        except ValueError:
+            parsed_rate = 34.5
         return cls(
             llm_mode=os.getenv("PERSONAL_LLM_MODE", "hybrid"),
             ollama_base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/"),
@@ -138,6 +150,7 @@ class PersonalSettings:
             openwebui_url=os.getenv("OPENWEBUI_URL", "http://localhost:3000").strip(),
             public_url=os.getenv("PERSONAL_PUBLIC_URL", "http://localhost:8000").strip().rstrip("/"),
             show_policy_footer=_parse_bool(os.getenv("PERSONAL_SHOW_POLICY_FOOTER"), True),
+            thb_per_usd=parsed_rate,
             personal_host=os.getenv("PERSONAL_HOST", "127.0.0.1").strip(),
             personal_port=int(os.getenv("PERSONAL_PORT", "8000")),
         )

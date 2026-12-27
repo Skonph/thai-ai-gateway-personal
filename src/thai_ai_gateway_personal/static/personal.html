@@ -102,6 +102,7 @@
   <nav>
     <button class="active" type="button" data-tab="overview">Overview &amp; Providers</button>
     <button type="button" data-tab="policies">Active Policies (policy-v1.0.0)</button>
+    <button type="button" data-tab="finops">FinOps &amp; Optimizer (USD/THB)</button>
     <button type="button" data-tab="kb">Local KB &amp; Crawler</button>
     <button type="button" data-tab="companion">True AI Hub Companion &amp; Feedback</button>
   </nav>
@@ -113,6 +114,7 @@
         <div class="card"><div class="sub">Threats Blocked</div><div class="kpi" id="kpiBlocked">0</div></div>
         <div class="card"><div class="sub">Chunks Quarantined</div><div class="kpi" id="kpiQuarantined">0</div></div>
         <div class="card"><div class="sub">Local KB Docs</div><div class="kpi" id="kpiDocs">0</div></div>
+        <div class="card"><div class="sub">Lossless Optimizer Saving</div><div class="kpi" id="kpiSavings">0%</div><div class="sub" id="kpiSavingsSub">$0.0000 / ฿0.00</div></div>
       </div>
 
       <div class="card">
@@ -142,6 +144,67 @@
         </div>
       </div>
       <div id="policiesContainer"></div>
+    </section>
+
+    <section id="tab-finops" class="panel">
+      <div class="card">
+        <div class="row" style="justify-content:space-between;align-items:flex-end">
+          <div style="flex:1;min-width:260px">
+            <h3 style="margin:0">Real-Time USD &amp; THB Chargeback</h3>
+            <div class="sub" id="exchangeRateMeta">Exchange rate: 1 USD = 34.50 THB (default)</div>
+          </div>
+          <div class="row" style="align-items:flex-end">
+            <div style="width:220px">
+              <label for="thbRateInput">THB per 1 USD (Enter = default)</label>
+              <input id="thbRateInput" type="number" step="0.01" min="1" max="1000" placeholder="34.5 (Enter for default)" style="margin-bottom:0" />
+            </div>
+            <button class="btn small" id="applyRateBtn" type="button">Apply Rate</button>
+            <button class="btn secondary small" id="resetRateBtn" type="button">Use Default</button>
+          </div>
+        </div>
+        <div id="rateStatus" class="toast"></div>
+      </div>
+
+      <div class="grid">
+        <div class="card"><div class="sub">Actual Spend</div><div class="kpi" id="finActualUsd">$0.0000</div><div class="sub" id="finActualThb">฿0.00 THB</div></div>
+        <div class="card"><div class="sub">Unoptimized Baseline</div><div class="kpi" id="finBaselineUsd">$0.0000</div><div class="sub" id="finBaselineThb">฿0.00 THB</div></div>
+        <div class="card"><div class="sub">Total Saved vs. Non-Lossless</div><div class="kpi" id="finSavedPct">0%</div><div class="sub" id="finSavedAmt">$0.0000 / ฿0.00 THB</div></div>
+        <div class="card"><div class="sub">Tokens Saved</div><div class="kpi" id="finTokensPct">0%</div><div class="sub" id="finTokensSub">0 / 0 baseline tokens</div></div>
+        <div class="card"><div class="sub">Cache Hit Rate</div><div class="kpi" id="finCachePct">0%</div><div class="sub" id="finReqSub">0 requests</div></div>
+        <div class="card"><div class="sub">Avg Input Quality</div><div class="kpi" id="finIqScore">1.00</div><div class="sub" id="finIqChars">0 noise chars cleaned</div></div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0">Spend Breakdown by Model</h3>
+        <table>
+          <thead><tr><th>Provider</th><th>Model</th><th>Requests</th><th>Tokens</th><th>Cost (USD)</th><th>Cost (THB)</th></tr></thead>
+          <tbody id="finModelsBody"></tbody>
+        </table>
+      </div>
+
+      <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));">
+        <div class="card">
+          <h3 style="margin-top:0">5-Stage Lossless Optimizer</h3>
+          <div id="optStagesContainer"></div>
+        </div>
+        <div class="card">
+          <h3 style="margin-top:0">Bilingual Input Quality Engine (TH/EN)</h3>
+          <div id="iqFlagsContainer"></div>
+        </div>
+      </div>
+      <div class="card">
+        <button class="btn" id="saveOptBtn" type="button">Save Optimizer &amp; Input Quality Settings</button>
+        <span id="optSaveStatus" class="toast"></span>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0">Live Before vs. After Optimization Preview (Zero Cost)</h3>
+        <p class="sub">Paste messy Thai/English text or indented JSON below (PII is masked automatically before preview).</p>
+        <label for="optPreviewInput">Input Text</label>
+        <textarea id="optPreviewInput" rows="4" placeholder="Example: &lt;p&gt;เเบบสอบถาม   เบอร์ 0944901963&lt;/p&gt; {&quot;item&quot;:   &quot;solar&quot;,    &quot;qty&quot;:   2}"></textarea>
+        <button class="btn secondary" id="optPreviewBtn" type="button">Preview Lossless Optimization</button>
+        <div id="optPreviewResult" style="margin-top:10px"></div>
+      </div>
     </section>
 
     <section id="tab-kb" class="panel">
