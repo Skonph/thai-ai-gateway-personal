@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Thai AI Gateway — Personal Edition</title>
+  <style>
+    :root {
+      --bg: #f6f8fb;
+      --card: #ffffff;
+      --ink: #122033;
+      --muted: #5a6a80;
+      --border: #dfe6ef;
+      --accent: #0f62fe;
+      --accent-soft: #e8f1ff;
+      --ok: #0e7a48;
+      --ok-soft: #e6f6ee;
+      --warn: #b45309;
+      --warn-soft: #fef3c7;
+      --bad: #b91c1c;
+      --bad-soft: #fee2e2;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Sukhumvit Set", "Segoe UI", sans-serif;
+      background: var(--bg); color: var(--ink); line-height: 1.5;
+    }
+    header {
+      background: var(--card); border-bottom: 1px solid var(--border);
+      padding: 16px 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+    }
+    header h1 { margin: 0; font-size: 19px; }
+    .sub { color: var(--muted); font-size: 13px; }
+    .pill {
+      display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    }
+    .pill.ok { background: var(--ok-soft); color: var(--ok); }
+    .pill.warn { background: var(--warn-soft); color: var(--warn); }
+    .pill.bad { background: var(--bad-soft); color: var(--bad); }
+    .pill.blue { background: var(--accent-soft); color: var(--accent); }
+    nav {
+      display: flex; gap: 8px; padding: 12px 24px; background: var(--card); border-bottom: 1px solid var(--border); flex-wrap: wrap;
+    }
+    nav button {
+      border: 1px solid var(--border); background: #fff; color: var(--ink); padding: 8px 14px;
+      border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px;
+    }
+    nav button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    main { max-width: 1120px; margin: 20px auto; padding: 0 20px 48px; }
+    .panel { display: none; }
+    .panel.active { display: block; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 16px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 14px;
+    }
+    .kpi { font-size: 28px; font-weight: 700; margin: 4px 0; }
+    .btn {
+      background: var(--accent); color: #fff; border: none; border-radius: 8px; padding: 9px 14px;
+      font-weight: 600; cursor: pointer; font-size: 13px; text-decoration: none; display: inline-block;
+    }
+    .btn.secondary { background: #fff; color: var(--ink); border: 1px solid var(--border); }
+    .btn.danger { background: var(--bad-soft); color: var(--bad); }
+    .btn.small { padding: 5px 10px; font-size: 12px; }
+    input, textarea, select {
+      width: 100%; padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px;
+      font-size: 13px; font-family: inherit; margin-top: 4px; margin-bottom: 10px;
+    }
+    label { font-size: 12px; font-weight: 600; color: var(--muted); display: block; }
+    .rule-card {
+      border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; background: #fafcff;
+    }
+    .rule-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+    details summary { cursor: pointer; font-size: 12px; color: var(--muted); margin-top: 6px; }
+    pre {
+      background: #0f172a; color: #e2e8f0; padding: 10px; border-radius: 8px; overflow-x: auto; font-size: 12px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .toast { font-size: 13px; margin-top: 8px; color: var(--ok); font-weight: 600; }
+    .err { color: var(--bad); }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Thai AI Gateway — Personal Edition <span id="policyBadge" class="pill blue">policy-v1.0.0</span></h1>
+      <div class="sub" id="subtitle">Private Thai AI protection, readable policies & local RAG on your own PC</div>
+    </div>
+    <div class="row">
+      <button class="btn secondary small" onclick="toggleLang()" id="langBtn">ภาษาไทย / EN</button>
+      <a class="btn small" id="openWebUiLink" href="http://localhost:3000" target="_blank" rel="noopener">Open WebUI (:3000)</a>
+    </div>
+  </header>
+
+  <nav>
+    <button class="active" onclick="showTab('overview', this)" data-i18n="tab_overview">Overview & Providers</button>
+    <button onclick="showTab('policies', this)" data-i18n="tab_policies">Active Policies (policy-v1.0.0)</button>
+    <button onclick="showTab('kb', this)" data-i18n="tab_kb">Local KB & Crawler</button>
+    <button onclick="showTab('companion', this)" data-i18n="tab_companion">True AI Hub Companion & Feedback</button>
+  </nav>
+
+  <main>
+    <!-- OVERVIEW -->
+    <section id="tab-overview" class="panel active">
+      <div class="grid">
+        <div class="card"><div class="sub">PII Masked</div><div class="kpi" id="kpiPii">0</div></div>
+        <div class="card"><div class="sub">Threats Blocked</div><div class="kpi" id="kpiBlocked">0</div></div>
+        <div class="card"><div class="sub">Chunks Quarantined</div><div class="kpi" id="kpiQuarantined">0</div></div>
+        <div class="card"><div class="sub">Local KB Docs</div><div class="kpi" id="kpiDocs">0</div></div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0">Connected LLM Providers (Direct API & Safe Companion)</h3>
+        <table>
+          <thead><tr><th>Provider</th><th>Integration</th><th>Model / Endpoint</th><th>Residency & Status</th></tr></thead>
+          <tbody id="providersBody"></tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0">Zero-Manual-Setup for Other AI Tools</h3>
+        <p class="sub">Paste <code>AI_INSTALL_PROMPT.md</code> into Antigravity, Cursor, Claude Code, ChatGPT/Codex, or Gemini CLI to auto-configure your environment.</p>
+        <button class="btn secondary" onclick="copySetupPrompt()">Copy AI Setup Prompt</button>
+        <span id="setupCopyStatus" class="toast"></span>
+      </div>
+    </section>
+
+    <!-- POLICIES -->
+    <section id="tab-policies" class="panel">
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <div>
+            <h3 style="margin:0">What Your Gateway Enforces Right Now</h3>
+            <div class="sub" id="bundleMeta">Loading policy-v1.0.0 verification...</div>
+          </div>
+          <span id="bundleStatusPill" class="pill ok">VERIFIED</span>
+        </div>
+      </div>
+      <div id="policiesContainer"></div>
+    </section>
+
+    <!-- LOCAL KB & CRAWLER -->
+    <section id="tab-kb" class="panel">
+      <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));">
+        <div class="card">
+          <h3 style="margin-top:0">Crawl Local File or Folder</h3>
+          <label>Path inside approved folder (e.g. ./knowledge_base)</label>
+          <input id="crawlPathInput" placeholder="./knowledge_base" value="./knowledge_base" />
+          <button class="btn" onclick="crawlPath()">Crawl & Index Local Path</button>
+          <div id="crawlPathStatus" class="toast"></div>
+        </div>
+        <div class="card">
+          <h3 style="margin-top:0">Crawl Public Web URL (SSRF-Safe)</h3>
+          <label>Web URL (http/https public site only)</label>
+          <input id="crawlUrlInput" placeholder="https://example.com/docs" />
+          <div class="row">
+            <div style="flex:1"><label>Max Depth (0–2)</label><input id="crawlDepth" type="number" min="0" max="2" value="1" /></div>
+            <div style="flex:1"><label>Max Pages (1–25)</label><input id="crawlPages" type="number" min="1" max="25" value="10" /></div>
+          </div>
+          <button class="btn" onclick="crawlUrl()">Crawl & Index URL</button>
+          <div id="crawlUrlStatus" class="toast"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0">Search Your Local Knowledge Base</h3>
+        <div class="row">
+          <input id="kbSearchInput" placeholder="Search notes or crawled docs..." style="flex:1;margin:0" />
+          <button class="btn secondary" onclick="searchKb()">Search</button>
+        </div>
+        <div id="kbSearchResults" style="margin-top:10px"></div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0">Indexed Documents</h3>
+        <table>
+          <thead><tr><th>Title</th><th>Type</th><th>Chunks</th><th>Quarantined</th><th>PII Masked</th><th>Action</th></tr></thead>
+          <tbody id="kbDocsBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- COMPANION & FEEDBACK -->
+    <section id="tab-companion" class="panel">
+      <div class="card">
+        <h3 style="margin-top:0">Safe Companion for True AI Hub Personal (Web/Mobile App)</h3>
+        <p class="sub">True AI Hub Personal currently has no public API keys. Prepare a PDPA-scrubbed + Local-RAG-grounded prompt here, then paste safely into True AI Hub.</p>
+        <label>Your Prompt</label>
+        <textarea id="companionPrompt" rows="3" placeholder="Ask a question (Thai IDs, phone numbers & bank accounts will be masked automatically)..."></textarea>
+        <div class="row">
+          <label style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="companionRag" checked style="width:auto;margin:0" /> Include Local KB Citations</label>
+          <button class="btn" onclick="prepareCompanion()">Prepare Safe Prompt</button>
+          <a class="btn secondary" href="https://trueaihub.ai/packages/personal" target="_blank" rel="noopener">Open True AI Hub</a>
+        </div>
+        <div id="companionResult" style="margin-top:10px"></div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0">Send Feedback to Developer (Zero-PII)</h3>
+        <p class="sub">Automatically scrubs any PII and removes API keys/local paths before creating a pre-filled GitHub Issue link.</p>
+        <label>Category</label>
+        <select id="fbCategory">
+          <option value="bug_report">Bug Report</option>
+          <option value="policy_proposal">New Policy / False Positive</option>
+          <option value="feature_request">Feature Request</option>
+        </select>
+        <label>Related Policy Rule ID (optional)</label>
+        <input id="fbRuleId" placeholder="e.g. cbrn_dual_use_synthesis_evasion" />
+        <label>Title</label>
+        <input id="fbTitle" placeholder="Short summary of the issue or idea" />
+        <label>Description</label>
+        <textarea id="fbDesc" rows="3" placeholder="Describe what happened or what policy/feature you want..."></textarea>
+        <button class="btn" onclick="prepareFeedback()">Generate Zero-PII Issue Link</button>
+        <div id="fbResult" style="margin-top:10px"></div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let currentLang = "en";
+    function showTab(name, btn) {
+      document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
+      document.querySelectorAll("nav button").forEach(b => b.classList.remove("active"));
+      document.getElementById("tab-" + name).classList.add("active");
+      if (btn) btn.classList.add("active");
+      if (name === "policies") loadPolicies();
+      if (name === "kb") loadKbDocs();
+    }
+    function toggleLang() {
+      currentLang = currentLang === "en" ? "th" : "en";
+      loadPolicies();
+    }
+    function reportRule(ruleId) {
+      document.getElementById("fbCategory").value = "policy_proposal";
+      document.getElementById("fbRuleId").value = ruleId;
+      document.getElementById("fbTitle").value = "Policy feedback for " + ruleId;
+      const btn = document.querySelectorAll("nav button")[3];
+      showTab("companion", btn);
+    }
+    function esc(s) {
+      return String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+    }
+    async function loadStatus() {
+      const res = await fetch("/v1/personal/status");
+      const data = await res.json();
+      document.getElementById("kpiPii").textContent = data.protection_counters.pii_masked_total;
+      document.getElementById("kpiBlocked").textContent = data.protection_counters.threats_blocked_total;
+      document.getElementById("kpiQuarantined").textContent = data.protection_counters.chunks_quarantined_total;
+      document.getElementById("kpiDocs").textContent = data.kb_stats.documents;
+      document.getElementById("openWebUiLink").href = data.openwebui_url;
+      const pb = document.getElementById("policyBadge");
+      pb.textContent = `${data.policy_bundle.bundle_version} · ${data.policy_bundle.status}`;
+      pb.className = "pill " + (data.policy_bundle.verified ? "ok" : "bad");
+      const rows = (data.providers || []).map(p => `
+        <tr>
+          <td><strong>${esc(p.name)}</strong></td>
+          <td><span class="pill ${p.mode === 'direct_api' ? 'blue' : 'warn'}">${p.mode === 'direct_api' ? 'Direct API' : 'Safe Companion'}</span></td>
+          <td><code>${esc(p.model)}</code><br/><span class="sub">${esc(p.endpoint)}</span></td>
+          <td>${esc(p.residency)}<br/><span class="pill ${p.configured ? 'ok' : 'warn'}">${p.configured ? 'Ready' : 'Key Optional'}</span></td>
+        </tr>`).join("");
+      document.getElementById("providersBody").innerHTML = rows;
+    }
+    async function loadPolicies() {
+      const res = await fetch(`/v1/personal/policies/readable?lang=${currentLang}`);
+      const data = await res.json();
+      document.getElementById("bundleMeta").textContent = `${data.bundle.bundle_id} · ${data.bundle.bundle_version} · ${data.bundle.verified_packs_count}/${data.bundle.total_packs} packs SHA-256 verified`;
+      const pill = document.getElementById("bundleStatusPill");
+      pill.textContent = data.bundle.status;
+      pill.className = "pill " + (data.bundle.verified ? "ok" : "bad");
+      const html = (data.categories || []).map(cat => `
+        <div class="card">
+          <h3 style="margin-top:0">${esc(cat.title)}</h3>
+          <p class="sub">${esc(cat.subtitle)}</p>
+          ${cat.rules.map(r => `
+            <div class="rule-card">
+              <div class="rule-head">
+                <div><strong>${esc(r.title)}</strong> <span class="pill ${r.action === 'BLOCK' ? 'bad' : (r.action === 'MASK' || r.action === 'QUARANTINE' ? 'warn' : 'ok')}">${esc(r.action)}</span> <span class="sub">· ${r.trigger_count} hits</span></div>
+                <button class="btn secondary small" onclick="reportRule('${esc(r.rule_id)}')">Report / Suggest Policy</button>
+              </div>
+              <div style="font-size:13px;margin-top:4px">${esc(r.description)}</div>
+              ${r.example ? `<div class="sub" style="margin-top:4px">Example: <code>${esc(r.example)}</code></div>` : ""}
+              <details><summary>Technical Details</summary><pre>${esc(JSON.stringify(r.technical_details, null, 2))}</pre></details>
+            </div>`).join("")}
+        </div>`).join("");
+      document.getElementById("policiesContainer").innerHTML = html;
+    }
+    async function loadKbDocs() {
+      const res = await fetch("/v1/kb/documents");
+      const data = await res.json();
+      const rows = (data.documents || []).map(d => `
+        <tr>
+          <td><strong>${esc(d.title)}</strong><br/><span class="sub">${esc(d.source_uri)}</span></td>
+          <td>${esc(d.source_type)}</td>
+          <td>${d.chunk_count}</td>
+          <td>${d.quarantined_chunks > 0 ? `<span class="pill warn">${d.quarantined_chunks}</span>` : 0}</td>
+          <td>${d.pii_redacted_count}</td>
+          <td><button class="btn danger small" onclick="deleteDoc('${esc(d.doc_id)}')">Delete</button></td>
+        </tr>`).join("");
+      document.getElementById("kbDocsBody").innerHTML = rows || `<tr><td colspan="6" class="sub">No documents indexed yet.</td></tr>`;
+    }
+    async function crawlPath() {
+      const el = document.getElementById("crawlPathStatus");
+      el.textContent = "Crawling...";
+      el.className = "toast";
+      const res = await fetch("/v1/kb/crawl/path", {
+        method: "POST", headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({path: document.getElementById("crawlPathInput").value})
+      });
+      const data = await res.json();
+      if (!res.ok) { el.textContent = data.detail || "Error"; el.className = "toast err"; return; }
+      el.textContent = `Indexed ${data.pages_indexed} file(s), ${data.chunks_indexed} chunk(s) (${data.chunks_quarantined} quarantined).`;
+      loadKbDocs(); loadStatus();
+    }
+    async function crawlUrl() {
+      const el = document.getElementById("crawlUrlStatus");
+      el.textContent = "Crawling...";
+      el.className = "toast";
+      const res = await fetch("/v1/kb/crawl/url", {
+        method: "POST", headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({
+          url: document.getElementById("crawlUrlInput").value,
+          max_depth: parseInt(document.getElementById("crawlDepth").value || "1", 10),
+          max_pages: parseInt(document.getElementById("crawlPages").value || "10", 10)
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) { el.textContent = data.detail || "Error"; el.className = "toast err"; return; }
+      el.textContent = `Indexed ${data.pages_indexed} page(s), ${data.chunks_indexed} chunk(s) (${data.chunks_quarantined} quarantined).`;
+      loadKbDocs(); loadStatus();
+    }
+    async function deleteDoc(docId) {
+      await fetch(`/v1/kb/documents/${encodeURIComponent(docId)}`, {method: "DELETE"});
+      loadKbDocs(); loadStatus();
+    }
+    async function searchKb() {
+      const res = await fetch("/v1/kb/search", {
+        method: "POST", headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({query: document.getElementById("kbSearchInput").value, top_k: 5})
+      });
+      const data = await res.json();
+      document.getElementById("kbSearchResults").innerHTML = (data.hits || []).map((h, i) => `
+        <div class="rule-card"><strong>[${i+1}] ${esc(h.title)}</strong> <span class="sub">(${h.score}) · ${esc(h.source_uri)}</span><div style="font-size:13px;margin-top:4px">${esc(h.content)}</div></div>
+      `).join("") || `<div class="sub">No matching excerpts found.</div>`;
+    }
+    async function prepareCompanion() {
+      const res = await fetch("/v1/personal/companion/prepare", {
+        method: "POST", headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({
+          prompt: document.getElementById("companionPrompt").value,
+          use_local_rag: document.getElementById("companionRag").checked
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) { document.getElementById("companionResult").innerHTML = `<div class="err">${esc(data.detail)}</div>`; return; }
+      if (data.blocked) {
+        document.getElementById("companionResult").innerHTML = `<div class="pill bad">BLOCKED: ${esc(data.block_reasons.join(", "))}</div>`;
+        return;
+      }
+      document.getElementById("companionResult").innerHTML = `
+        <div class="pill ok">Safe to paste · PII masked: ${data.pii_masked_count} · Citations: ${data.citations.length}</div>
+        <pre id="safePromptBox">${esc(data.safe_prompt)}</pre>
+        <button class="btn secondary small" onclick="navigator.clipboard.writeText(document.getElementById('safePromptBox').textContent)">Copy Safe Prompt</button>`;
+    }
+    async function prepareFeedback() {
+      const res = await fetch("/v1/personal/feedback/prepare", {
+        method: "POST", headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({
+          category: document.getElementById("fbCategory").value,
+          rule_id: document.getElementById("fbRuleId").value || null,
+          title: document.getElementById("fbTitle").value,
+          description: document.getElementById("fbDesc").value
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) { document.getElementById("fbResult").innerHTML = `<div class="err">${esc(data.detail)}</div>`; return; }
+      document.getElementById("fbResult").innerHTML = `
+        <div class="pill ok">PII scrubbed: ${data.pii_scrubbed_count} · Saved offline: ${esc(data.saved_draft_filename)}</div>
+        <div style="margin-top:8px"><a class="btn small" href="${esc(data.github_issue_url)}" target="_blank" rel="noopener">Open Pre-Filled GitHub Issue</a></div>
+        <pre>${esc(data.markdown_body)}</pre>`;
+    }
+    async function copySetupPrompt() {
+      const res = await fetch("/v1/personal/setup-prompt");
+      const data = await res.json();
+      await navigator.clipboard.writeText(data.content || "");
+      document.getElementById("setupCopyStatus").textContent = "Copied AI_INSTALL_PROMPT.md!";
+    }
+    loadStatus();
+  </script>
+</body>
+</html>

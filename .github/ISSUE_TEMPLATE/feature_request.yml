@@ -1,0 +1,14 @@
+name: Feature Request
+description: Suggest a new capability for Thai AI Gateway Personal Edition
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What would you like to improve?
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Sanitized Diagnostics

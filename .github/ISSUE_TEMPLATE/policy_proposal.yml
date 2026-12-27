@@ -1,0 +1,19 @@
+name: Policy Proposal / False Positive
+description: Report a false positive or propose a new policy rule for policy-v1.0.0
+labels: ["policy-proposal"]
+body:
+  - type: input
+    id: rule_id
+    attributes:
+      label: Related Policy Rule ID
+      placeholder: e.g. cbrn_dual_use_synthesis_evasion
+  - type: textarea
+    id: summary
+    attributes:
+      label: Describe the false positive or proposed rule
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Sanitized Diagnostics

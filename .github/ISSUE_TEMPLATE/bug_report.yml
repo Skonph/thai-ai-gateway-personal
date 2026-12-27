@@ -1,0 +1,17 @@
+name: Bug Report
+description: Report a bug in Thai AI Gateway Personal Edition (zero PII required)
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Please do NOT include real API keys, Thai IDs, phone numbers, or personal file contents.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Sanitized Diagnostics (from /personal Feedback tab)
+    validations:
+      required: false

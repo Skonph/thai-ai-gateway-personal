@@ -1,0 +1,62 @@
+services:
+  thai-ai-gateway-personal:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: thai-ai-gateway-personal
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - PERSONAL_HOST=0.0.0.0
+      - PERSONAL_PORT=8000
+      - PERSONAL_DATA_DIR=/app/data
+      - PERSONAL_KB_DIR=/app/knowledge_base
+      - PERSONAL_POLICY_DIR=/app/config/policy-v1.0.0
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://ollama:11434}
+      - OPENWEBUI_URL=http://localhost:3000
+    volumes:
+      - ./data:/app/data
+      - ./knowledge_base:/app/knowledge_base:ro
+      - ./config/policy-v1.0.0:/app/config/policy-v1.0.0:ro
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: thai-ai-gateway-personal-webui
+    restart: unless-stopped
+    depends_on:
+      thai-ai-gateway-personal:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:8080"
+    environment:
+      - OPENAI_API_BASE_URL=http://thai-ai-gateway-personal:8000/v1
+      - OPENAI_API_KEY=${OPENWEBUI_GATEWAY_KEY:-personal-local-auto}
+      - RAG_EMBEDDING_ENGINE=openai
+      - RAG_OPENAI_API_BASE_URL=http://thai-ai-gateway-personal:8000/v1
+      - RAG_OPENAI_API_KEY=${OPENWEBUI_GATEWAY_KEY:-personal-local-auto}
+      - WEBUI_AUTH=false
+    volumes:
+      - open_webui_data:/app/backend/data
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: thai-ai-gateway-personal-ollama
+    profiles: ["ollama"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+
+volumes:
+  open_webui_data:
+  ollama_models:
