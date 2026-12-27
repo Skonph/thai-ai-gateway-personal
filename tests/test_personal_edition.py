@@ -592,7 +592,10 @@ class TestPersonalEdition(unittest.TestCase):
         )
         self.assertEqual(len(s_def["optimizer_stages"]), 6)
 
-        # Local Ollama and Demo rows must report $0.00 / ฿0.00 and accurate billing_type
+        # Local Ollama, Demo & Semantic Cache rows must report $0.00 / ฿0.00 and accurate billing_type
+        from thai_ai_gateway_personal.finops_optimizer import _classify_billing_type
+        self.assertEqual(_classify_billing_type("ACL Semantic Cache (Zero-LLM Hit)"), "cache_hit")
+        self.assertEqual(_classify_billing_type("Local Ollama (Offline/Demo)"), "simulated_demo")
         self.assertTrue(s_def["by_model"], "Expected at least one model row")
         for row in s_def["by_model"]:
             if "Local Ollama" in row["provider"]:

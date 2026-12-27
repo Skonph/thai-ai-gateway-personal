@@ -106,9 +106,13 @@ function renderFinopsData(data) {
 
   const mRows = (data.by_model || []).map((m) => {
     const bt = m.billing_type || "cloud_billed";
-    const badge = bt === "local_free"
-      ? `<span class="pill ok">Local ($0)</span>`
-      : (bt === "simulated_demo" ? `<span class="pill warn">Demo ($0)</span>` : `<span class="pill blue">Cloud</span>`);
+    const badge = bt === "cache_hit"
+      ? `<span class="pill ok">Cache ($0)</span>`
+      : bt === "local_free"
+        ? `<span class="pill ok">Local ($0)</span>`
+        : bt === "simulated_demo"
+          ? `<span class="pill warn">Demo ($0)</span>`
+          : `<span class="pill blue">Cloud</span>`;
     return `
     <tr>
       <td>${esc(m.provider)} ${badge}</td>

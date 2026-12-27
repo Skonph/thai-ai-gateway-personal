@@ -168,6 +168,8 @@ def _extract_input_quality_telemetry(pipeline: Any) -> Dict[str, Any]:
 
 def _classify_billing_type(provider: str) -> str:
     low = (provider or "").lower()
+    if "semantic cache" in low or "zero-llm hit" in low:
+        return "cache_hit"
     if "(offline/demo)" in low or "(set " in low or "personal local demo" in low:
         return "simulated_demo"
     if "local ollama" in low:
