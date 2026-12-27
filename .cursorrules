@@ -1,3 +1,4 @@
 When helping the user install or connect Thai AI Gateway Personal Edition, read AI_INSTALL_PROMPT.md and follow its 5-step guided setup.
+When helping the user uninstall or remove it, read AI_UNINSTALL_PROMPT.md and run scripts/uninstall.py --dry-run before deleting anything.
 Reference install-pack/connectors/ for Open WebUI, IDE/agent tools, Ollama, Tencent Cloud TokenHub, OpenRouter, Cloudflare Workers AI, and True AI Hub Personal Safe Companion.
 Always keep bindings on 127.0.0.1 and never add ~/.ssh, ~/.aws, or .env files to ALLOWED_CRAWL_ROOTS.

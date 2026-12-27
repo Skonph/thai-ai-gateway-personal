@@ -30,6 +30,18 @@ Then open:
 - **Personal Control Center:** http://localhost:8000/personal
 - **Open WebUI Chat:** http://localhost:3000
 
+## Clean Uninstall
+- **AI-Assisted (Recommended):** Open this folder in your AI assistant and say:
+  > *"Read `AI_UNINSTALL_PROMPT.md` and cleanly uninstall Thai AI Gateway Personal."*
+- **CLI (Safe Preview First):**
+  ```bash
+  python3 scripts/uninstall.py --dry-run           # preview standard uninstall (keeps data & KB)
+  python3 scripts/uninstall.py --yes               # stop/remove containers, local image & .venv
+  python3 scripts/uninstall.py --purge --dry-run   # preview full wipe (keeps ./knowledge_base/)
+  python3 scripts/uninstall.py --purge --yes       # also remove Docker volumes, ./data/ & .env
+  ```
+  *(Optional flags: `--stop-native-ollama` to stop Homebrew Ollama, `--delete-kb` to also remove `./knowledge_base/`.)*
+
 ## Enterprise Edition
 Looking for multi-tenant Postgres/Redis, OU/RBAC FinOps, MCP HITL governance, signed compliance attestation PDFs, and Terraform? See **`Skonph/thai-ai-gateway`**.
 

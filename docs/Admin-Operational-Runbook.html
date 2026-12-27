@@ -52,5 +52,12 @@ python3 scripts/export_uat_attestation.py --mode hydrate --ci-run &lt;RUN_ID&gt;
 
   <section id="sec10" class="card"><h2>sec10 — CI/CD &amp; Supply Chain Controls</h2>
     <p>GitHub Actions enforces unit/pen-tests, SHA-256-verified <code>gitleaks v8.21.2</code>, <code>bandit==1.9.4</code>, <code>pip-audit==2.9.0</code>, Cosign-verified <code>trivy v0.69.3</code>, multi-stage non-root Docker build (no <code>git</code> in runtime image), and immutable Compose image tags.</p></section>
+
+  <section id="sec11" class="card"><h2>sec11 — Clean Uninstall &amp; Data Wipe</h2>
+    <p>Non-technical users can ask their AI assistant to follow <code>AI_UNINSTALL_PROMPT.md</code>. CLI users should always preview first:</p>
+    <pre>python3 scripts/uninstall.py --dry-run           # keeps ./data/, .env, volumes &amp; ./knowledge_base/
+python3 scripts/uninstall.py --yes               # standard uninstall
+python3 scripts/uninstall.py --purge --yes       # also wipes Docker volumes, ./data/ &amp; .env
+# Add --stop-native-ollama to stop Homebrew Ollama; add --delete-kb only to remove ./knowledge_base/.</pre></section>
 </body>
 </html>

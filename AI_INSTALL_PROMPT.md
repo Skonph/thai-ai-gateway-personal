@@ -60,3 +60,5 @@ Confirm all checks pass:
 Finally, give the user two clickable URLs:
 - **Personal Control Center (Policies, Crawler, True AI Hub Companion, Feedback):** `http://localhost:8000/personal`
 - **Open WebUI Chat:** `http://localhost:3000`
+
+*(To cleanly uninstall later, see [`AI_UNINSTALL_PROMPT.md`](AI_UNINSTALL_PROMPT.md) and `scripts/uninstall.py`.)*

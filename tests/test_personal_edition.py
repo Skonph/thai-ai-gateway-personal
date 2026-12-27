@@ -538,11 +538,54 @@ class TestPersonalEdition(unittest.TestCase):
         self.assertIn("ollama/ollama:0.40.26", compose_text)
         self.assertIn("host.docker.internal:host-gateway", compose_text)
 
+    def test_clean_uninstall_script_dry_run_and_purge(self) -> None:
+        import subprocess
+        import sys
+
+        script = REPO_ROOT / "scripts" / "uninstall.py"
+        self.assertTrue(script.exists())
+        self.assertTrue((REPO_ROOT / "AI_UNINSTALL_PROMPT.md").exists())
+
+        fake_repo = self.tmp_path / "fake_repo"
+        (fake_repo / "data").mkdir(parents=True)
+        (fake_repo / "data" / "gateway.db").write_text("db", encoding="utf-8")
+        (fake_repo / ".venv").mkdir(parents=True)
+        (fake_repo / "knowledge_base").mkdir(parents=True)
+        (fake_repo / "knowledge_base" / "notes.md").write_text("keep me", encoding="utf-8")
+        (fake_repo / ".env").write_text("KEY=x\n", encoding="utf-8")
+
+        # Dry run must delete nothing
+        dr = subprocess.run(
+            [sys.executable, str(script), "--dry-run", "--purge", "--skip-docker", "--repo-dir", str(fake_repo)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(dr.returncode, 0, dr.stderr)
+        self.assertTrue((fake_repo / "data" / "gateway.db").exists())
+        self.assertTrue((fake_repo / ".env").exists())
+        self.assertTrue((fake_repo / ".venv").exists())
+        self.assertTrue((fake_repo / "knowledge_base" / "notes.md").exists())
+
+        # Purge removes data/, .env, and .venv while preserving knowledge_base/
+        pg = subprocess.run(
+            [sys.executable, str(script), "--purge", "--yes", "--skip-docker", "--repo-dir", str(fake_repo)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(pg.returncode, 0, pg.stderr)
+        self.assertFalse((fake_repo / "data").exists())
+        self.assertFalse((fake_repo / ".env").exists())
+        self.assertFalse((fake_repo / ".venv").exists())
+        self.assertTrue((fake_repo / "knowledge_base" / "notes.md").exists())
+
     def test_attestation_and_install_pack_files_present_tgwp_a01(self) -> None:
         required = [
             "SECURITY.md",
             "requirements-docker.txt",
             "AI_INSTALL_PROMPT.md",
+            "AI_UNINSTALL_PROMPT.md",
             "AGENTS.md",
             "CLAUDE.md",
             ".cursorrules",
@@ -550,6 +593,7 @@ class TestPersonalEdition(unittest.TestCase):
             "Dockerfile",
             ".env.example",
             "scripts/verify_setup.py",
+            "scripts/uninstall.py",
             "scripts/export_uat_attestation.py",
             "docs/Admin-Operational-Runbook.html",
             "docs/Thai-AI-Gateway-Personal-Test-Procedure.xlsx",
