@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from thai_ai_gateway.api import create_admin_router, create_gateway_router
 from thai_ai_gateway.api.gateway_routes import ChatCompletionsRequest, RagChunkIn
 from thai_ai_gateway.pipeline import GatewayPipeline, GatewayPipelineError
+from thai_ai_gateway.security.threat_pack_engine import ThreatPackRegistry
 
 from . import __core_gateway_pin__, __version__
 from .companion import prepare_safe_web_prompt, verify_web_response
@@ -155,7 +156,17 @@ def create_personal_app(
     cfg.kb_dir.mkdir(parents=True, exist_ok=True)
 
     invoker = PersonalHybridInvoker(cfg, http_post_fn=http_post_fn)
-    pipeline = GatewayPipeline(db_path=str(cfg.gateway_db_path), provider_invoker=invoker)
+    manifest_path = cfg.policy_dir / "manifest.json"
+    threat_packs = (
+        ThreatPackRegistry(manifest_path=str(manifest_path), verify_checksums=True)
+        if manifest_path.exists()
+        else None
+    )
+    pipeline = GatewayPipeline(
+        db_path=str(cfg.gateway_db_path),
+        provider_invoker=invoker,
+        threat_packs=threat_packs,
+    )
 
     app = FastAPI(
         title="Thai AI Gateway — Personal Edition",
