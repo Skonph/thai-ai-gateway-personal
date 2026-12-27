@@ -333,6 +333,8 @@ class TestPersonalEdition(unittest.TestCase):
         self.assertEqual(res_th.provider, "Tencent Cloud TokenHub")
         self.assertEqual(calls[-1][0], "https://tokenhub-intl.tencentcloudmaas.com/v1/chat/completions")
         self.assertEqual(calls[-1][2].get("Authorization"), "Bearer th-test-key")
+        self.assertEqual(calls[-1][1].get("thinking"), {"type": "disabled"})
+        self.assertEqual(calls[-1][1].get("max_tokens"), 4096)
 
         res_or = inv([{"role": "user", "content": "hi"}], "", "openrouter", "tier2")
         self.assertEqual(res_or.provider, "OpenRouter")
@@ -479,6 +481,62 @@ class TestPersonalEdition(unittest.TestCase):
         )
         self.assertEqual(r_util.status_code, 200, r_util.text)
         self.assertNotIn("24-month warranty", captured_systems[-1])
+
+        # Live response with PII masked appends compact policy-v1.0.0 footer with deep link
+        r_pii_live = client.post(
+            "/v1/chat/completions",
+            json={"model": "personal-auto", "messages": [{"role": "user", "content": "My phone is 0944901963"}]},
+            headers=hdrs,
+        )
+        self.assertEqual(r_pii_live.status_code, 200, r_pii_live.text)
+        live_content = r_pii_live.json()["choices"][0]["message"]["content"]
+        self.assertIn("Policy applied (`policy-v1.0.0`)", live_content)
+        self.assertIn("http://localhost:8000/personal#policy-THAI_MOBILE", live_content)
+        self.assertIn("http://localhost:8000/personal#policies", live_content)
+
+        # Open WebUI utility prompt skips policy footer even if PII is present
+        r_util_pii = client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "personal-auto",
+                "messages": [{"role": "user", "content": "### Task:\nGenerate a concise, 3-5 word title for 0944901963"}],
+            },
+            headers=hdrs,
+        )
+        self.assertEqual(r_util_pii.status_code, 200, r_util_pii.text)
+        self.assertNotIn("Policy applied (`policy-v1.0.0`)", r_util_pii.json()["choices"][0]["message"]["content"])
+
+    def test_offline_ollama_policy_notice_and_deeplinks(self) -> None:
+        def unreachable_post(_url: str, _payload: Dict[str, Any], _headers: Dict[str, str], _timeout: float) -> Dict[str, Any]:
+            raise ConnectionRefusedError("Ollama not running")
+
+        cfg = _make_settings(self.tmp_path, llm_mode="ollama", public_url="http://localhost:8000")
+        app = create_personal_app(settings=cfg, http_post_fn=unreachable_post)
+        client = TestClient(app)
+        hdrs = _auth_headers(app)
+
+        resp = client.post(
+            "/v1/chat/completions",
+            json={"model": "personal-auto", "messages": [{"role": "user", "content": "how do you think about my phone number 0944901963"}]},
+            headers=hdrs,
+        )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        content = resp.json()["choices"][0]["message"]["content"]
+        self.assertFalse(content.startswith("[SIMULATED Local Ollama"))
+        self.assertIn("THAI_MOBILE", content)
+        self.assertIn("094***1963", content)
+        self.assertIn("brew install ollama", content)
+        self.assertIn("http://localhost:8000/personal#policy-THAI_MOBILE", content)
+        self.assertIn("http://localhost:8000/personal#policies", content)
+
+        # Verify UI hash deep-link & latest compose pins
+        js_text = client.get("/static/personal.js").text
+        self.assertIn("handleHashNavigation", js_text)
+        self.assertIn('id="policy-${esc(r.rule_id)}"', js_text)
+        compose_text = (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn("ghcr.io/open-webui/open-webui:v0.14.3", compose_text)
+        self.assertIn("ollama/ollama:0.40.26", compose_text)
+        self.assertIn("host.docker.internal:host-gateway", compose_text)
 
     def test_attestation_and_install_pack_files_present_tgwp_a01(self) -> None:
         required = [

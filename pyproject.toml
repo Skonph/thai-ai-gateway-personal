@@ -24,3 +24,6 @@ dev = ["pytest>=8.0", "ruff>=0.6.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+thai_ai_gateway_personal = ["static/*"]

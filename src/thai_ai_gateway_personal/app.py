@@ -23,7 +23,12 @@ from . import __core_gateway_pin__, __version__
 from .companion import prepare_safe_web_prompt, verify_web_response
 from .config import PersonalSettings
 from .feedback import prepare_feedback_submission
-from .policy_transparency import build_readable_policy_report, verify_policy_bundle
+from .policy_transparency import (
+    build_readable_policy_report,
+    format_policy_footer,
+    format_policy_offline_notice,
+    verify_policy_bundle,
+)
 from .providers import (
     HttpPostFn,
     PersonalHybridInvoker,
@@ -351,12 +356,33 @@ def create_personal_app(
             elif req.model == "personal-rag":
                 effective_req = req.model_copy(update={"model": "personal-auto"})
 
-            return core_chat_handler(
+            result = core_chat_handler(
                 req=effective_req,
                 request=request,
                 authorization=auth_header,
                 x_gateway_function=x_gateway_function,
             )
+            if isinstance(result, dict):
+                gov = result.get("governance") or {}
+                choices = result.get("choices") or []
+                if choices and isinstance(choices[0], dict):
+                    msg = choices[0].get("message") or {}
+                    content = str(msg.get("content") or "")
+                    is_offline_ollama = (
+                        gov.get("provider") == "Local Ollama (Offline/Demo)"
+                        or content.startswith("[SIMULATED Local Ollama")
+                    )
+                    if is_offline_ollama:
+                        msg["content"] = format_policy_offline_notice(
+                            gov,
+                            public_url=cfg.public_url,
+                            ollama_model=cfg.ollama_model_id,
+                        )
+                    elif cfg.show_policy_footer and not is_openwebui_utility_prompt(last_user):
+                        footer = format_policy_footer(gov, public_url=cfg.public_url)
+                        if footer:
+                            msg["content"] = f"{content}\n\n---\n{footer}"
+            return result
 
     app.include_router(gateway_router)
     app.include_router(create_admin_router(pipeline))

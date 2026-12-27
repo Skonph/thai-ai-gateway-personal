@@ -1,12 +1,22 @@
 # LLM Provider Setup Guide (Local & Cloud)
 
 ## 1. Local Ollama (100% Offline, `$0.00`)
+- **macOS (Recommended — Apple Metal GPU & full RAM):**
+```bash
+brew install ollama && brew services start ollama && ollama pull qwen2.5:7b
+```
 ```env
 PERSONAL_LLM_MODE=ollama
-OLLAMA_BASE_URL=http://localhost:11434
+OLLAMA_BASE_URL=http://host.docker.internal:11434
 OLLAMA_MODEL_ID=qwen2.5:7b
 ```
-Tip: Start bundled Ollama via `docker compose --profile ollama up -d`, then pull a model:
+- **Docker (`--profile ollama`, Linux / ≥8 GB RAM Docker VM):**
+```env
+PERSONAL_LLM_MODE=ollama
+OLLAMA_BASE_URL=http://ollama:11434
+OLLAMA_MODEL_ID=qwen2.5:7b
+```
+Start bundled Ollama (`ollama/ollama:0.40.26`) via `docker compose --profile ollama up -d`, then pull a model:
 ```bash
 docker exec -it thai-ai-gateway-personal-ollama ollama pull qwen2.5:7b
 ```
@@ -21,7 +31,7 @@ TENCENT_TOKENHUB_API_KEY=your-tokenhub-api-key
 TENCENT_TOKENHUB_BASE_URL=https://tokenhub-intl.tencentcloudmaas.com/v1
 TENCENT_TOKENHUB_MODEL_ID=hy4-flash
 ```
-*(Note: Use a **TokenHub API key** from the TokenHub console, not a Tencent Cloud CAM SecretId/SecretKey.)*
+*(Note: Use a **TokenHub API key** from the TokenHub console, not a Tencent Cloud CAM SecretId/SecretKey. The gateway automatically passes `{"thinking": {"type": "disabled"}}` with `max_tokens=4096` so `hy4-flash` returns crisp final answers instead of spending tokens on internal reasoning.)*
 
 ## 3. OpenRouter (Direct API)
 ```env

@@ -68,6 +68,12 @@
     label { font-size: 12px; font-weight: 600; color: var(--muted); display: block; }
     .rule-card {
       border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; background: #fafcff;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+    .rule-card.highlight {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+      background: #f0f6ff;
     }
     .rule-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
     details summary { cursor: pointer; font-size: 12px; color: var(--muted); margin-top: 6px; }

@@ -87,7 +87,7 @@ async function loadPolicies() {
       <h3 style="margin-top:0">${esc(cat.title)}</h3>
       <p class="sub">${esc(cat.subtitle)}</p>
       ${cat.rules.map((r) => `
-        <div class="rule-card">
+        <div class="rule-card" id="policy-${esc(r.rule_id)}">
           <div class="rule-head">
             <div>
               <strong>${esc(r.title)}</strong>
@@ -247,6 +247,29 @@ async function copySetupPrompt() {
   document.getElementById("setupCopyStatus").textContent = "Copied AI_INSTALL_PROMPT.md!";
 }
 
+async function handleHashNavigation() {
+  const hash = window.location.hash || "";
+  if (hash === "#policies") {
+    showTab("policies");
+    return;
+  }
+  if (hash.startsWith("#policy-")) {
+    document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
+    document.querySelectorAll("nav button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.tab === "policies");
+    });
+    const panel = document.getElementById("tab-policies");
+    if (panel) panel.classList.add("active");
+    await loadPolicies();
+    document.querySelectorAll(".rule-card.highlight").forEach((el) => el.classList.remove("highlight"));
+    const target = document.getElementById(hash.slice(1));
+    if (target) {
+      target.classList.add("highlight");
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll("nav button[data-tab]").forEach((btn) => {
     btn.addEventListener("click", () => showTab(btn.dataset.tab));
@@ -271,5 +294,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
+  window.addEventListener("hashchange", handleHashNavigation);
   loadStatus();
+  handleHashNavigation();
 });

@@ -63,6 +63,8 @@ class PersonalSettings:
     feedback_github_repo: str = "Skonph/thai-ai-gateway-personal"
     auto_inject_kb: bool = False
     openwebui_url: str = "http://localhost:3000"
+    public_url: str = "http://localhost:8000"
+    show_policy_footer: bool = True
     personal_host: str = "127.0.0.1"
     personal_port: int = 8000
 
@@ -134,6 +136,8 @@ class PersonalSettings:
             feedback_github_repo=os.getenv("FEEDBACK_GITHUB_REPO", "Skonph/thai-ai-gateway-personal").strip(),
             auto_inject_kb=_parse_bool(os.getenv("PERSONAL_AUTO_INJECT_KB"), False),
             openwebui_url=os.getenv("OPENWEBUI_URL", "http://localhost:3000").strip(),
+            public_url=os.getenv("PERSONAL_PUBLIC_URL", "http://localhost:8000").strip().rstrip("/"),
+            show_policy_footer=_parse_bool(os.getenv("PERSONAL_SHOW_POLICY_FOOTER"), True),
             personal_host=os.getenv("PERSONAL_HOST", "127.0.0.1").strip(),
             personal_port=int(os.getenv("PERSONAL_PORT", "8000")),
         )

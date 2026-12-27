@@ -30,7 +30,7 @@ def _default_http_post_json(
     url: str,
     payload: Dict[str, Any],
     headers: Dict[str, str],
-    timeout: float = 30.0,
+    timeout: float = 90.0,
 ) -> Dict[str, Any]:
     parsed = urllib.parse.urlsplit((url or "").strip())
     if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
@@ -71,7 +71,7 @@ class PersonalHybridInvoker:
         self,
         settings: PersonalSettings,
         http_post_fn: Optional[HttpPostFn] = None,
-        timeout: float = 30.0,
+        timeout: float = 90.0,
     ) -> None:
         self.settings = settings
         self.http_post_fn: HttpPostFn = http_post_fn or _default_http_post_json
@@ -89,27 +89,30 @@ class PersonalHybridInvoker:
         system_prompt: str,
         api_key: str = "",
         extra_headers: Optional[Dict[str, str]] = None,
+        extra_payload: Optional[Dict[str, Any]] = None,
         temperature: float = 0.2,
-        max_tokens: int = 700,
+        max_tokens: int = 4096,
     ) -> ProviderResult:
         headers: Dict[str, str] = {}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
         if extra_headers:
             headers.update(extra_headers)
-        payload = {
+        payload: Dict[str, Any] = {
             "model": model,
             "messages": _build_openai_messages(messages, system_prompt),
             "temperature": temperature,
             "max_tokens": max_tokens,
             "stream": False,
         }
+        if extra_payload:
+            payload.update(extra_payload)
         data = self.http_post_fn(endpoint_url, payload, headers, self.timeout)
         choices = data.get("choices") or []
         content = ""
         if choices and isinstance(choices[0], dict):
             msg = choices[0].get("message") or {}
-            content = str(msg.get("content") or "")
+            content = str(msg.get("content") or msg.get("reasoning_content") or "")
         usage = data.get("usage") or {}
         p_toks = int(
             usage.get("prompt_tokens")
@@ -219,6 +222,7 @@ class PersonalHybridInvoker:
                 messages=messages,
                 system_prompt=system_prompt,
                 api_key=s.tencent_tokenhub_api_key,
+                extra_payload={"thinking": {"type": "disabled"}},
             )
 
         if target == "openrouter":

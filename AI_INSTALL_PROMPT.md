@@ -27,14 +27,18 @@ Do **not** overwhelm the user with technical jargon. Ask only:
 
 ### Step 3 — Configure & Launch
 1. Copy `.env.example` to `.env` and fill in the user's choice (`PERSONAL_LLM_MODE`, optional API key, and `ALLOWED_CRAWL_ROOTS`). Never echo or commit API keys.
-2. **Preferred (Docker):**
-   - With Local Ollama container: `docker compose --profile ollama up -d --build`
-   - Without Ollama container (using host Ollama or cloud API): `docker compose up -d --build`
-3. **Fallback (no Docker):** Create `.venv`, install `thai-ai-gateway-personal`, and start:
+2. **Local Ollama choice (when using offline or `tier1` PII-pinned answers):**
+   - **On macOS (Apple Silicon — Recommended):** Install native Ollama (`brew install ollama && brew services start ollama && ollama pull qwen2.5:7b`) and set `OLLAMA_BASE_URL=http://host.docker.internal:11434` in `.env` so it uses Apple Metal GPU and full Mac RAM instead of a small Colima VM.
+   - **On Linux / Windows (or Docker VM with ≥8 GB RAM):** Use `docker compose --profile ollama up -d --build` and set `OLLAMA_BASE_URL=http://ollama:11434`.
+3. **Preferred (Docker):**
+   - With bundled Ollama container: `docker compose --profile ollama up -d --build`
+   - With native host Ollama or cloud API: `docker compose up -d --build`
+4. Wait until `http://localhost:8000/health` returns `{"status":"ok"}`.
+5. **Auto-wire Open WebUI authentication:** Read the generated key from `./data/personal_key.txt` (do **not** print it to chat!), write `OPENWEBUI_GATEWAY_KEY=<key>` into `.env` (keep `chmod 600 .env`), and run `docker compose up -d open-webui` so Open WebUI authenticates cleanly out of the box.
+6. **Fallback (no Docker):** Create `.venv`, install `thai-ai-gateway-personal`, and start:
    ```bash
    uvicorn thai_ai_gateway_personal.app:app --host 127.0.0.1 --port 8000
    ```
-4. Wait until `http://localhost:8000/health` returns `{"status":"ok"}`.
 
 ### Step 4 — Connect Installed AI Tools (Ask Before Editing External Configs)
 Consult `install-pack/connectors/` and offer to wire the user's tools to `http://127.0.0.1:8000/v1` (using the auto-generated key in `./data/personal_key.txt`):

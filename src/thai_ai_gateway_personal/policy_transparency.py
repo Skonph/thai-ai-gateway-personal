@@ -440,3 +440,131 @@ def build_readable_policy_report(
             },
         ],
     }
+
+
+def _friendly_rule_info(rule_id: str) -> Dict[str, str]:
+    """Resolve a PII entity, CCA statute, or threat-pack rule ID to a friendly label."""
+    if rule_id in _PII_FRIENDLY:
+        m = _PII_FRIENDLY[rule_id]
+        return {"title": f"{m['title_en']} ({rule_id})", "anchor": rule_id}
+    for item in _CCA_FRIENDLY:
+        if rule_id in (item["rule_id"], item["statute"]):
+            return {"title": f"{item['title_en']} (`{item['rule_id']}`)", "anchor": item["rule_id"]}
+    return {"title": rule_id.replace("_", " ").title() + f" (`{rule_id}`)", "anchor": rule_id}
+
+
+def _collect_triggered_rules(governance: Dict[str, Any]) -> List[Dict[str, str]]:
+    """Extract normalized triggered rules list from a gateway governance dict."""
+    items: List[Dict[str, str]] = []
+    base_seen: set[str] = set()
+
+    for f in governance.get("pii_findings") or []:
+        if not isinstance(f, dict):
+            continue
+        cat = str(f.get("category") or "").strip()
+        if not cat:
+            continue
+        action = str(f.get("action") or "mask_partial")
+        samples = f.get("samples") or []
+        sample_str = f" — `{samples[0]}`" if samples else ""
+        info = _friendly_rule_info(cat)
+        items.append(
+            {
+                "anchor": info["anchor"],
+                "title": info["title"],
+                "detail": f"Action: `{action}`{sample_str}",
+            }
+        )
+        base_seen.add(cat)
+
+    pb = governance.get("policy_bundle") or {}
+    for h in (pb.get("hits") or []) if isinstance(pb, dict) else []:
+        if not isinstance(h, dict):
+            continue
+        rid = str(h.get("rule_id") or h.get("pack_id") or "").strip()
+        if not rid or rid in base_seen:
+            continue
+        info = _friendly_rule_info(rid)
+        sev = str(h.get("severity") or "high")
+        items.append(
+            {
+                "anchor": info["anchor"],
+                "title": info["title"],
+                "detail": f"Severity: `{sev}`",
+            }
+        )
+        base_seen.add(rid)
+
+    for st in governance.get("statutes_triggered") or []:
+        s = str(st).strip()
+        if not s or s in base_seen:
+            continue
+        info = _friendly_rule_info(s)
+        items.append(
+            {
+                "anchor": info["anchor"],
+                "title": info["title"],
+                "detail": "Statute guardrail triggered",
+            }
+        )
+        base_seen.add(s)
+
+    return items
+
+
+def format_policy_offline_notice(
+    governance: Dict[str, Any],
+    public_url: str = "http://localhost:8000",
+    ollama_model: str = "qwen2.5:7b",
+) -> str:
+    """Build a clear, policy-aware Markdown reply when Local Ollama is unreachable."""
+    base = (public_url or "http://localhost:8000").rstrip("/")
+    all_policies_url = f"{base}/personal#policies"
+    rules = _collect_triggered_rules(governance)
+    sanitized = str(governance.get("sanitized_prompt") or "").strip()
+
+    lines = ["🛡️ **Protected Locally by Thai AI Gateway (`policy-v1.0.0`)**", ""]
+    if rules:
+        lines.append(
+            "Your request was kept **100% on your PC** and **not sent to a cloud LLM** because the following policy rule(s) matched:"
+        )
+        for r in rules:
+            rule_url = f"{base}/personal#policy-{r['anchor']}"
+            lines.append(f"- **{r['title']}** — {r['detail']} · [View Rule]({rule_url})")
+    else:
+        lines.append(
+            "This request was routed to **Local Ollama** (`100% Local PC / Offline`), keeping your data on this computer."
+        )
+
+    if sanitized:
+        preview = sanitized[:220] + ("…" if len(sanitized) > 220 else "")
+        lines.extend(["", f"**Sanitized prompt:** `\"{preview}\"`"])
+
+    lines.extend(
+        [
+            "",
+            f"**Why no AI reply yet?** Local Ollama (`{ollama_model}`) is not running or reachable at `OLLAMA_BASE_URL`.",
+            f"- **macOS (Recommended, Apple Metal GPU):** `brew install ollama && brew services start ollama && ollama pull {ollama_model}` *(set `OLLAMA_BASE_URL=http://host.docker.internal:11434`)*",
+            f"- **Docker:** `docker compose --profile ollama up -d` *(set `OLLAMA_BASE_URL=http://ollama:11434`)*",
+            "",
+            f"📖 [View all active readable policies (`policy-v1.0.0`)]({all_policies_url})",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def format_policy_footer(
+    governance: Dict[str, Any],
+    public_url: str = "http://localhost:8000",
+) -> str:
+    """Return a concise Markdown policy footer when rules fired, or empty string otherwise."""
+    rules = _collect_triggered_rules(governance)
+    if not rules:
+        return ""
+    base = (public_url or "http://localhost:8000").rstrip("/")
+    all_policies_url = f"{base}/personal#policies"
+    parts = [
+        f"[{r['title']}]({base}/personal#policy-{r['anchor']})" + (f" ({r['detail']})" if r.get("detail") else "")
+        for r in rules
+    ]
+    return f"> 🛡️ **Policy applied (`policy-v1.0.0`):** " + " · ".join(parts) + f" · [All policies]({all_policies_url})"
