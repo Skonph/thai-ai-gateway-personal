@@ -53,6 +53,19 @@ def _sha256_hex(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_safe(val: Any) -> Any:
+    """Neutralize CSV formula injection (CWE-1236) for spreadsheet exports."""
+    if not isinstance(val, str) or not val:
+        return val
+    stripped = val.lstrip(" \n\x0b\x0c")
+    if val[0] in _CSV_FORMULA_PREFIXES or (stripped and stripped[0] in _CSV_FORMULA_PREFIXES):
+        return "'" + val
+    return val
+
+
 def _truncate_excerpt(text: str, limit: int = _MAX_EXCERPT_CHARS) -> str:
     cleaned = " ".join((text or "").split())
     if len(cleaned) <= limit:
@@ -502,26 +515,26 @@ class RegulatoryAuditStore:
             stats = ";".join(dict.fromkeys(str(r.get("statute") or "") for r in rules if r.get("statute")))
             writer.writerow(
                 [
-                    ev.get("sequence_no", ""),
-                    ev.get("event_id", ""),
-                    ev.get("timestamp_ict", ""),
-                    ev.get("timestamp_utc", ""),
-                    dec.get("action", ""),
-                    dec.get("severity", ""),
-                    dec.get("http_status", ""),
-                    src.get("endpoint", ""),
-                    src.get("model", ""),
-                    src.get("provider", ""),
-                    r_ids,
-                    stats,
-                    evi.get("pii_redacted_count", 0),
-                    evi.get("chunks_quarantined", 0),
-                    pol.get("bundle_version", ""),
-                    pol.get("bundle_verified", False),
-                    evi.get("input_sha256", ""),
-                    evi.get("masked_excerpt", ""),
-                    integ.get("prev_hash", ""),
-                    integ.get("entry_hash", ""),
+                    _csv_safe(ev.get("sequence_no", "")),
+                    _csv_safe(ev.get("event_id", "")),
+                    _csv_safe(ev.get("timestamp_ict", "")),
+                    _csv_safe(ev.get("timestamp_utc", "")),
+                    _csv_safe(dec.get("action", "")),
+                    _csv_safe(dec.get("severity", "")),
+                    _csv_safe(dec.get("http_status", "")),
+                    _csv_safe(src.get("endpoint", "")),
+                    _csv_safe(src.get("model", "")),
+                    _csv_safe(src.get("provider", "")),
+                    _csv_safe(r_ids),
+                    _csv_safe(stats),
+                    _csv_safe(evi.get("pii_redacted_count", 0)),
+                    _csv_safe(evi.get("chunks_quarantined", 0)),
+                    _csv_safe(pol.get("bundle_version", "")),
+                    _csv_safe(pol.get("bundle_verified", False)),
+                    _csv_safe(evi.get("input_sha256", "")),
+                    _csv_safe(evi.get("masked_excerpt", "")),
+                    _csv_safe(integ.get("prev_hash", "")),
+                    _csv_safe(integ.get("entry_hash", "")),
                 ]
             )
         return buf.getvalue()

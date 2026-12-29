@@ -23,7 +23,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip "setuptools>=84.1.0"
           pip install -r requirements-docker.txt
-          pip install --no-deps "thai-ai-gateway @ git+https://github.com/Skonph/thai-ai-gateway.git@v1.5.2"
+          pip install --no-deps "thai-ai-gateway @ git+https://github.com/Skonph/thai-ai-gateway.git@v1.5.3"
           pip install --no-deps .
       - name: Bytecode & syntax check
         run: python -m compileall -q src tests scripts

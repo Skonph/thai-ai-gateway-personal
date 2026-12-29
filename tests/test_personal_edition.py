@@ -851,6 +851,94 @@ class TestPersonalEdition(unittest.TestCase):
         for topic in ("knowledge_base", ".pages", "personal-rag", "Audit Logs", "Feedback", "Auditor Attestation Bundle"):
             self.assertIn(topic, guide)
 
+    def test_tgwp_d01_csv_formula_injection_and_d02_docx_spoofed_header(self) -> None:
+        import csv
+        import io
+        import struct
+        import zipfile
+        from unittest import mock
+
+        from thai_ai_gateway_personal.audit_log import _csv_safe
+        from thai_ai_gateway_personal.rag import local_crawler
+
+        # Direct unit checks for _csv_safe across leading formula chars & whitespace
+        self.assertEqual(_csv_safe('=HYPERLINK("http://evil.example","click")'), '\'=HYPERLINK("http://evil.example","click")')
+        self.assertEqual(_csv_safe('  +cmd|"/C calc"!A0'), "'  +cmd|\"/C calc\"!A0")
+        self.assertEqual(_csv_safe("\t=1+1"), "'\t=1+1")
+        self.assertEqual(_csv_safe("\r=1+1"), "'\r=1+1")
+        self.assertEqual(_csv_safe(" \t=1+1"), "' \t=1+1")
+        self.assertEqual(_csv_safe("normal safe text"), "normal safe text")
+
+        # TGWP-D-01: CSV formula injection neutralized across leading chars & whitespace
+        cfg = _make_settings(self.tmp_path)
+        app = create_personal_app(settings=cfg)
+        client = TestClient(app)
+        hdrs = _auth_headers(app)
+
+        formulas = [
+            '=HYPERLINK("http://evil.example","click")',
+            '  +cmd|"/C calc"!A0',
+            "-1+1",
+            "@SUM(1+1)",
+            "\t=1+1",
+            " \t=1+1",
+        ]
+        for f in formulas:
+            app.state.audit_store.record_event(
+                action="MASK",
+                endpoint="/v1/test/csv",
+                matched_rules=[{"rule_id": "R1", "category": "PDPA_PII", "statute": "PDPA_2562", "action": "MASK", "count": 1}],
+                policy_context={"bundle_version": "policy-v1.0.0", "manifest_sha256": "0" * 64, "bundle_verified": True},
+                input_sha256="f" * 64,
+                masked_excerpt=f,
+            )
+
+        csv_r = client.get("/v1/personal/audit-logs/export?format=csv", headers=hdrs)
+        self.assertEqual(csv_r.status_code, 200)
+        text = csv_r.content.decode("utf-8-sig")
+        rows = list(csv.DictReader(io.StringIO(text)))
+        excerpts = [r["masked_excerpt"] for r in rows]
+        self.assertTrue(any(e.startswith("'=HYPERLINK(") for e in excerpts), excerpts)
+        self.assertTrue(any(e.startswith("'+cmd|") for e in excerpts), excerpts)
+        self.assertTrue(any(e.startswith("'-1+1") for e in excerpts), excerpts)
+        self.assertTrue(any(e.startswith("'@SUM(") for e in excerpts), excerpts)
+        self.assertTrue(any(e.startswith("'=1+1") for e in excerpts), excerpts)
+
+        # TGWP-D-02: Spoofed ZIP file_size header cannot bypass bounded streaming cap
+        import io as _io
+
+        docx_path = self.tmp_path / "spoofed.docx"
+        xml_body = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            '<w:body><w:p><w:r><w:t>' + ("A" * 2500) + '</w:t></w:r></w:p></w:body></w:document>'
+        ).encode("utf-8")
+        with zipfile.ZipFile(docx_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("word/document.xml", xml_body)
+
+        # Case A: spoofed info.file_size metadata (e.g. data-descriptor/ZIP64 mismatch) while stream yields > cap
+        spoofed_info = zipfile.ZipInfo("word/document.xml")
+        spoofed_info.file_size = 10  # lies about real 2.6 KB payload
+        with (
+            mock.patch.object(local_crawler, "MAX_DOCX_UNCOMPRESSED_BYTES", 1024),
+            mock.patch.object(zipfile.ZipFile, "getinfo", return_value=spoofed_info),
+            mock.patch.object(zipfile.ZipFile, "open", return_value=_io.BytesIO(xml_body)),
+        ):
+            with self.assertRaises(ValueError) as ctx:
+                local_crawler._extract_docx_text(docx_path)
+            self.assertIn("exceeds", str(ctx.exception).lower())
+
+        # Case B: raw binary-patched central/local header mismatch is also rejected safely (never OOMs)
+        raw_zip = bytearray(docx_path.read_bytes())
+        lfh_idx = raw_zip.find(b"PK\x03\x04")
+        struct.pack_into("<I", raw_zip, lfh_idx + 22, 10)
+        cdh_idx = raw_zip.find(b"PK\x01\x02")
+        struct.pack_into("<I", raw_zip, cdh_idx + 24, 10)
+        docx_path.write_bytes(bytes(raw_zip))
+        with mock.patch.object(local_crawler, "MAX_DOCX_UNCOMPRESSED_BYTES", 1024):
+            with self.assertRaises((ValueError, zipfile.BadZipFile)):
+                local_crawler._extract_docx_text(docx_path)
+
     def test_rag_hybrid_ranking_small_exact_doc_beats_large_unrelated_doc(self) -> None:
         from thai_ai_gateway_personal.rag.kb_store import LocalKBStore
 

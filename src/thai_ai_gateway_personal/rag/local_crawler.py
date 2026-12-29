@@ -27,6 +27,7 @@ from thai_ai_gateway.security.thai_compliance import screen_thai_compliance
 
 MAX_FILE_CHARS = 200_000
 MAX_FILE_BYTES = 10 * 1024 * 1024  # 10 MB safety cap before opening
+MAX_DOCX_UNCOMPRESSED_BYTES = MAX_FILE_BYTES * 5  # 50 MB uncompressed cap (streaming-enforced)
 MAX_FILES_PER_CRAWL = 200
 SUPPORTED_EXTENSIONS = {".md", ".txt", ".csv", ".json", ".html", ".htm", ".pdf", ".docx"}
 
@@ -196,12 +197,17 @@ def _extract_docx_text(path: Path) -> str:
             info = zf.getinfo("word/document.xml")
         except KeyError as exc:
             raise ValueError(f"Invalid .docx archive (missing word/document.xml): {path.name}") from exc
-        max_uncompressed = MAX_FILE_BYTES * 5  # 50 MB uncompressed cap
+        max_uncompressed = MAX_DOCX_UNCOMPRESSED_BYTES
         if info.file_size > max_uncompressed:
             raise ValueError(
                 f"DOCX uncompressed XML exceeds {max_uncompressed // (1024 * 1024)} MB safety limit: {path.name}"
             )
-        raw_xml = zf.read(info)
+        with zf.open(info) as fh:
+            raw_xml = fh.read(max_uncompressed + 1)
+        if len(raw_xml) > max_uncompressed:
+            raise ValueError(
+                f"DOCX uncompressed XML exceeds {max_uncompressed // (1024 * 1024)} MB safety limit: {path.name}"
+            )
 
     root = ET.fromstring(raw_xml)  # nosec B314 — stdlib ElementTree does not expand external entities
     paragraphs: List[str] = []

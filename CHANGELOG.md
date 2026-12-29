@@ -10,8 +10,18 @@ All notable changes to `Skonph/thai-ai-gateway-personal` are documented in this 
 
 | Version | Date | Core Engine Pin | Headline Upgrades | Verification Gate | Release |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`v1.1.0`** | 2026-12-29 | `thai-ai-gateway @ v1.5.2` | Full bilingual TH/EN 7-tab Control Center, 7-day tamper-evident regulatory audit logs (`tgwp-audit-v1.0`), PDF (`pypdf==7.4.2`) & `.docx` Hybrid BM25/IDF RAG, independent Feedback tab, non-tech User Guide, FinOps USD/THB `% Saving` + Lossless Optimizer, Clean Uninstall Pack, `SAR-TGWP-2026-1227-001` closure, automated Issue Triage & Option B `JAILBREAK_ROLEPLAY` fix (closes `#1`, `#2`) | `16` unit/pen tests · `gitleaks` / `bandit` / `pip-audit` / `trivy` · Live Docker verified | [Release v1.1.0](https://github.com/Skonph/thai-ai-gateway-personal/releases/tag/v1.1.0) |
+| **`v1.1.1`** | 2026-12-29 | `thai-ai-gateway @ v1.5.3` | Closed all `SAR-TGWP-2026-1229-003` delta findings: CSV formula-injection neutralization (`TGWP-D-01`, MED 4.8), bounded streaming `.docx` XML decompression (`TGWP-D-02`, LOW 2.0), and upstream `TGW-D-01` (`v1.5.3`, MED 5.3) | `16` unit/pen tests · `gitleaks` / `bandit` / `pip-audit` / `trivy` · Live Docker verified | [Release v1.1.1](https://github.com/Skonph/thai-ai-gateway-personal/releases/tag/v1.1.1) |
+| **`v1.1.0`** | 2026-12-29 | `thai-ai-gateway @ v1.5.2` | Full bilingual TH/EN 7-tab Control Center, 7-day tamper-evident regulatory audit logs (`tgwp-audit-v1.0`), PDF (`pypdf==7.4.2`) & `.docx` Hybrid BM25/IDF RAG, independent Feedback tab, non-tech User Guide, FinOps USD/THB `% Saving` + Lossless Optimizer, Clean Uninstall Pack, `SAR-TGWP-2026-1227-001` closure, automated Issue Triage & Option B `JAILBREAK_ROLEPLAY` fix (closes `#1`, `#2`) | `15` unit/pen tests · `gitleaks` / `bandit` / `pip-audit` / `trivy` · Live Docker verified | [Release v1.1.0](https://github.com/Skonph/thai-ai-gateway-personal/releases/tag/v1.1.0) |
 | **`v1.0.0`** | 2026-12-27 | `thai-ai-gateway @ v1.5.1` | Initial standalone Personal Edition: readable `policy-v1.0.0`, Local RAG + SSRF-safe web crawler, hybrid Ollama/TokenHub/OpenRouter/Cloudflare/Bedrock routing, True AI Hub Safe Companion, Zero-PII feedback, AI-assisted setup pack (`dc488c0`) | CI GREEN | — |
+
+---
+
+## [v1.1.1] - 2026-12-29
+
+### Security (`SAR-TGWP-2026-1229-003` Delta Closure)
+- **`TGWP-D-01` (Medium 4.8 — `audit_log.py`):** Added `_csv_safe(val)` to prefix `'` to any cell whose first character or first non-whitespace character is in `("=", "+", "-", "@", "\t", "\r")` in `export_csv()`, neutralizing CSV formula injection (CWE-1236) such as `=HYPERLINK(...)`. Added regression test.
+- **`TGWP-D-02` (Low 2.0 — `rag/local_crawler.py`):** Replaced unbounded `zf.read(info)` in `_extract_docx_text()` with bounded streaming (`zf.open(info).read(max_uncompressed + 1)`) enforcing `MAX_DOCX_UNCOMPRESSED_BYTES` even when a `.docx` ZIP header lies about `file_size`. Added spoofed-header regression test.
+- **Core Engine Pin Upgraded to `thai-ai-gateway @ v1.5.3` (`TGW-D-01`, Medium 5.3):** Disables defensive-prefix bypass exemption on all decoded/normalized variants (`base64`, `url`, `hex`, `canonical`), expands `_IMPERATIVE_BYPASS_CUE_RE`, and scans the full prompt window.
 
 ---
 
