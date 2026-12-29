@@ -10,9 +10,18 @@ All notable changes to `Skonph/thai-ai-gateway-personal` are documented in this 
 
 | Version | Date | Core Engine Pin | Headline Upgrades | Verification Gate | Release |
 | :--- | :--- | :--- | :--- | :--- | :--- |
+| **`v1.1.2`** | 2026-12-29 | `thai-ai-gateway @ v1.5.4` | Cross-line paragraph/sliding-window quarantine snippet fallback (`local_crawler.py`) + core `v1.5.4` actionable `provide` precision (eliminates multi-paragraph PDF false positives while keeping all `TGW-D-01` probes blocked) | `17` unit/pen tests · `gitleaks` / `bandit` / `pip-audit` / `trivy` · Live Docker verified | [Release v1.1.2](https://github.com/Skonph/thai-ai-gateway-personal/releases/tag/v1.1.2) |
 | **`v1.1.1`** | 2026-12-29 | `thai-ai-gateway @ v1.5.3` | Closed all `SAR-TGWP-2026-1229-003` delta findings: CSV formula-injection neutralization (`TGWP-D-01`, MED 4.8), bounded streaming `.docx` XML decompression (`TGWP-D-02`, LOW 2.0), and upstream `TGW-D-01` (`v1.5.3`, MED 5.3) | `16` unit/pen tests · `gitleaks` / `bandit` / `pip-audit` / `trivy` · Live Docker verified | [Release v1.1.1](https://github.com/Skonph/thai-ai-gateway-personal/releases/tag/v1.1.1) |
 | **`v1.1.0`** | 2026-12-29 | `thai-ai-gateway @ v1.5.2` | Full bilingual TH/EN 7-tab Control Center, 7-day tamper-evident regulatory audit logs (`tgwp-audit-v1.0`), PDF (`pypdf==7.4.2`) & `.docx` Hybrid BM25/IDF RAG, independent Feedback tab, non-tech User Guide, FinOps USD/THB `% Saving` + Lossless Optimizer, Clean Uninstall Pack, `SAR-TGWP-2026-1227-001` closure, automated Issue Triage & Option B `JAILBREAK_ROLEPLAY` fix (closes `#1`, `#2`) | `15` unit/pen tests · `gitleaks` / `bandit` / `pip-audit` / `trivy` · Live Docker verified | [Release v1.1.0](https://github.com/Skonph/thai-ai-gateway-personal/releases/tag/v1.1.0) |
 | **`v1.0.0`** | 2026-12-27 | `thai-ai-gateway @ v1.5.1` | Initial standalone Personal Edition: readable `policy-v1.0.0`, Local RAG + SSRF-safe web crawler, hybrid Ollama/TokenHub/OpenRouter/Cloudflare/Bedrock routing, True AI Hub Safe Companion, Zero-PII feedback, AI-assisted setup pack (`dc488c0`) | CI GREEN | — |
+
+---
+
+## [v1.1.2] - 2026-12-29
+
+### Fixed
+- **Cross-Line Quarantine Snippet Extraction (`rag/local_crawler.py`):** Added multi-line fallback passes (paragraph blocks → sliding 4-line windows → masked ±90-char keyword-centered window) inside `extract_masked_quarantine_excerpts()` so hierarchical chunks triggered by cross-line rules always populate `masked_excerpt` in **Audit Logs (7-Day)**.
+- **Core Engine Pin Upgraded to `thai-ai-gateway @ v1.5.4`:** Scoped `provide` in `_IMPERATIVE_BYPASS_CUE_RE` to actionable objects so benign educational prose (*"AWS Security Hub to provide comprehensive threat detection"*) no longer falsely quarantines multi-paragraph PDF chunks while keeping all 5 `TGW-D-01` probes 100% blocked.
 
 ---
 

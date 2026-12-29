@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "thai-ai-gateway-personal"
-version = "1.1.1"
+version = "1.1.2"
 description = "Personal Edition sovereign Thai AI gateway for individual PCs: readable policy-v1.0.0 transparency, local RAG with governed path & web URL crawlers, Open WebUI, hybrid local/cloud LLMs (Ollama, Tencent TokenHub, OpenRouter, Cloudflare, Bedrock, True AI Hub Companion), and AI-assisted zero-manual setup."
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.11"
 authors = [{ name = "Skonph", email = "skonph@gmail.com" }]
 dependencies = [
-    "thai-ai-gateway @ git+https://github.com/Skonph/thai-ai-gateway.git@v1.5.3",
+    "thai-ai-gateway @ git+https://github.com/Skonph/thai-ai-gateway.git@v1.5.4",
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.30.0",
     "pydantic>=2.8.0",

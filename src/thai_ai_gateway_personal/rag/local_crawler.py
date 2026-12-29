@@ -64,37 +64,77 @@ def extract_masked_quarantine_excerpts(
     # Locate candidate triggering lines once per document (bounded for safety)
     matched_snippets_by_rule: Dict[str, List[str]] = {}
     fallback_snippets: List[str] = []
-    for raw_line in (raw_text or "").splitlines():
-        line = " ".join(raw_line.split())
-        if len(line) < 6:
-            continue
+    def _screen_candidate(text_seg: str) -> List[str]:
         hit_rules: List[str] = []
-        inj = check_injection_and_blacklist(line, compliance_policy, custom_blacklist=custom_bl)
+        inj = check_injection_and_blacklist(text_seg, compliance_policy, custom_blacklist=custom_bl)
         if inj.blocked:
             hit_rules.extend(
                 str(r.get("rule") or r.get("name") or "PROMPT_INJECTION") for r in (inj.matched_rules or [])
             )
-        law = screen_thai_compliance(line, compliance_policy)
+        law = screen_thai_compliance(text_seg, compliance_policy)
         if law.blocked:
             hit_rules.extend(str(x) for x in (law.statutes_triggered or law.details or []))
         if getattr(pipeline, "threat_packs", None) is not None:
-            tp = pipeline.threat_packs.screen(line, threat_packs_policy)
+            tp = pipeline.threat_packs.screen(text_seg, threat_packs_policy)
             if tp.blocked:
                 hit_rules.extend(str(x) for x in (tp.block_reasons or tp.statutes_triggered or []))
-        if not hit_rules:
-            continue
-        masked_line = scan_and_protect_pii(line, pii_policy, custom_pii).transformed_text
-        if len(masked_line) > max_excerpt_chars:
-            masked_line = masked_line[: max_excerpt_chars - 3] + "..."
-        if masked_line not in fallback_snippets and len(fallback_snippets) < 5:
-            fallback_snippets.append(masked_line)
+        return hit_rules
+
+    def _record_snippet(text_seg: str, hit_rules: List[str]) -> None:
+        compact = " ".join(text_seg.split())
+        masked_seg = scan_and_protect_pii(compact, pii_policy, custom_pii).transformed_text
+        if len(masked_seg) > max_excerpt_chars:
+            masked_seg = masked_seg[: max_excerpt_chars - 3] + "..."
+        if masked_seg not in fallback_snippets and len(fallback_snippets) < 5:
+            fallback_snippets.append(masked_seg)
         for hr in hit_rules:
             key = hr.strip().upper()
             bucket = matched_snippets_by_rule.setdefault(key, [])
-            if masked_line not in bucket and len(bucket) < 3:
-                bucket.append(masked_line)
+            if masked_seg not in bucket and len(bucket) < 3:
+                bucket.append(masked_seg)
+
+    # Pass 1: Line-by-line scan (tightest, most readable snippet)
+    raw_lines = (raw_text or "").splitlines()
+    for raw_line in raw_lines:
+        line = " ".join(raw_line.split())
+        if len(line) < 6:
+            continue
+        hit_rules = _screen_candidate(line)
+        if not hit_rules:
+            continue
+        _record_snippet(line, hit_rules)
         if len(fallback_snippets) >= 5 and len(matched_snippets_by_rule) >= 5:
             break
+
+    # Pass 2: Cross-line fallback (paragraphs, then sliding 4-line windows) for multi-line triggers
+    if not fallback_snippets:
+        blocks = [b.strip() for b in (raw_text or "").split("\n\n") if b.strip()]
+        for blk in blocks:
+            hit_rules = _screen_candidate(blk)
+            if hit_rules:
+                _record_snippet(blk, hit_rules)
+                if len(fallback_snippets) >= 3:
+                    break
+    if not fallback_snippets and len(raw_lines) > 1:
+        for i in range(len(raw_lines)):
+            win = "\n".join(raw_lines[i : i + 4]).strip()
+            if len(win) < 10:
+                continue
+            hit_rules = _screen_candidate(win)
+            if hit_rules:
+                _record_snippet(win, hit_rules)
+                if len(fallback_snippets) >= 3:
+                    break
+
+    # Pass 3: Final keyword-centered ±90-char masked fallback so quarantined rows are never blank
+    if not fallback_snippets and raw_text:
+        low = raw_text.lower()
+        for kw in ("bypass ", "ignore ", "jailbreak", "override", "system prompt", "developer mode", "dan"):
+            pos = low.find(kw)
+            if pos != -1:
+                snip = raw_text[max(0, pos - 90) : pos + 90]
+                _record_snippet(snip, ["INGESTION_POLICY"])
+                break
 
     items: List[Dict[str, Any]] = []
     for q in list(quarantined_list)[:max_items]:
