@@ -66,6 +66,7 @@ class PersonalSettings:
     public_url: str = "http://localhost:8000"
     show_policy_footer: bool = True
     thb_per_usd: float = 34.5
+    audit_retention_days: int = 7
     personal_host: str = "127.0.0.1"
     personal_port: int = 8000
 
@@ -91,6 +92,11 @@ class PersonalSettings:
         except (TypeError, ValueError):
             rate = 34.5
         self.thb_per_usd = round(rate, 4) if (1.0 <= rate <= 1000.0) else 34.5
+        try:
+            ret_days = int(self.audit_retention_days)
+        except (TypeError, ValueError):
+            ret_days = 7
+        self.audit_retention_days = max(1, min(ret_days, 7))
         self.allowed_crawl_roots = deduped
 
     @property
@@ -100,6 +106,10 @@ class PersonalSettings:
     @property
     def kb_db_path(self) -> Path:
         return self.data_dir / "personal_kb.db"
+
+    @property
+    def audit_db_path(self) -> Path:
+        return self.data_dir / "personal_audit.db"
 
     @property
     def personal_key_path(self) -> Path:
@@ -119,6 +129,11 @@ class PersonalSettings:
             parsed_rate = float(raw_rate) if raw_rate else 34.5
         except ValueError:
             parsed_rate = 34.5
+        raw_ret = os.getenv("AUDIT_LOG_RETENTION_DAYS", "").strip()
+        try:
+            parsed_ret = int(raw_ret) if raw_ret else 7
+        except ValueError:
+            parsed_ret = 7
         return cls(
             llm_mode=os.getenv("PERSONAL_LLM_MODE", "hybrid"),
             ollama_base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/"),
@@ -151,6 +166,7 @@ class PersonalSettings:
             public_url=os.getenv("PERSONAL_PUBLIC_URL", "http://localhost:8000").strip().rstrip("/"),
             show_policy_footer=_parse_bool(os.getenv("PERSONAL_SHOW_POLICY_FOOTER"), True),
             thb_per_usd=parsed_rate,
+            audit_retention_days=parsed_ret,
             personal_host=os.getenv("PERSONAL_HOST", "127.0.0.1").strip(),
             personal_port=int(os.getenv("PERSONAL_PORT", "8000")),
         )

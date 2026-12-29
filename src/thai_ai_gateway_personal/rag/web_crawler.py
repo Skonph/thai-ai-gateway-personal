@@ -29,6 +29,7 @@ from html.parser import HTMLParser
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .kb_store import LocalKBStore
+from .local_crawler import extract_masked_quarantine_excerpts
 
 USER_AGENT = "ThaiAIGatewayPersonalCrawler/1.0"
 DEFAULT_TIMEOUT = 10.0
@@ -413,6 +414,11 @@ class WebUrlCrawler:
                     kept = prep.get("chunks") or []
                     q_count = int(prep.get("chunks_quarantined") or 0)
                     pii_count = int(prep.get("pii_redacted_count") or 0)
+                    q_details = (
+                        extract_masked_quarantine_excerpts(self.pipeline, text, prep.get("quarantined") or [])
+                        if q_count > 0
+                        else []
+                    )
                     self.kb_store.upsert_document(
                         doc_id=doc_id,
                         source_type="web_url",
@@ -435,6 +441,7 @@ class WebUrlCrawler:
                             "chunks_kept": len(kept),
                             "chunks_quarantined": q_count,
                             "pii_redacted_count": pii_count,
+                            "quarantined_details": q_details,
                         }
                     )
 

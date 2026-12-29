@@ -13,16 +13,110 @@ Safety invariants:
 from __future__ import annotations
 
 import hashlib
+import xml.etree.ElementTree as ET
+import zipfile
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Dict, List, Sequence
 
 from .kb_store import LocalKBStore
 
+from thai_ai_gateway.security.injection_guard import check_injection_and_blacklist
+from thai_ai_gateway.security.pii_engine import scan_and_protect_pii
+from thai_ai_gateway.security.thai_compliance import screen_thai_compliance
+
 MAX_FILE_CHARS = 200_000
 MAX_FILE_BYTES = 10 * 1024 * 1024  # 10 MB safety cap before opening
 MAX_FILES_PER_CRAWL = 200
-SUPPORTED_EXTENSIONS = {".md", ".txt", ".csv", ".json", ".html", ".htm", ".pdf"}
+SUPPORTED_EXTENSIONS = {".md", ".txt", ".csv", ".json", ".html", ".htm", ".pdf", ".docx"}
+
+
+def _dedupe_reasons(raw_reasons: Sequence[Any]) -> List[str]:
+    out: List[str] = []
+    seen: set[str] = set()
+    for item in raw_reasons or ():
+        for part in str(item or "").split(","):
+            r = part.strip()
+            if r and r not in seen:
+                seen.add(r)
+                out.append(r)
+    return out
+
+
+def extract_masked_quarantine_excerpts(
+    pipeline: Any,
+    raw_text: str,
+    quarantined_list: Sequence[Dict[str, Any]],
+    *,
+    max_items: int = 5,
+    max_excerpt_chars: int = 180,
+) -> List[Dict[str, Any]]:
+    """Build PII-masked forensic snippets for quarantined chunks without storing raw PII."""
+    if not quarantined_list:
+        return []
+    pii_policy = pipeline.store.get_policy("pii_policy")
+    compliance_policy = pipeline.store.get_policy("compliance_policy")
+    threat_packs_policy = pipeline.store.get_policy("threat_packs_policy")
+    custom_pii = pipeline.store.list_custom_pii_rules(enabled_only=True)
+    custom_bl = pipeline.store.list_custom_blacklist_rules(enabled_only=True)
+
+    # Locate candidate triggering lines once per document (bounded for safety)
+    matched_snippets_by_rule: Dict[str, List[str]] = {}
+    fallback_snippets: List[str] = []
+    for raw_line in (raw_text or "").splitlines():
+        line = " ".join(raw_line.split())
+        if len(line) < 6:
+            continue
+        hit_rules: List[str] = []
+        inj = check_injection_and_blacklist(line, compliance_policy, custom_blacklist=custom_bl)
+        if inj.blocked:
+            hit_rules.extend(
+                str(r.get("rule") or r.get("name") or "PROMPT_INJECTION") for r in (inj.matched_rules or [])
+            )
+        law = screen_thai_compliance(line, compliance_policy)
+        if law.blocked:
+            hit_rules.extend(str(x) for x in (law.statutes_triggered or law.details or []))
+        if getattr(pipeline, "threat_packs", None) is not None:
+            tp = pipeline.threat_packs.screen(line, threat_packs_policy)
+            if tp.blocked:
+                hit_rules.extend(str(x) for x in (tp.block_reasons or tp.statutes_triggered or []))
+        if not hit_rules:
+            continue
+        masked_line = scan_and_protect_pii(line, pii_policy, custom_pii).transformed_text
+        if len(masked_line) > max_excerpt_chars:
+            masked_line = masked_line[: max_excerpt_chars - 3] + "..."
+        if masked_line not in fallback_snippets and len(fallback_snippets) < 5:
+            fallback_snippets.append(masked_line)
+        for hr in hit_rules:
+            key = hr.strip().upper()
+            bucket = matched_snippets_by_rule.setdefault(key, [])
+            if masked_line not in bucket and len(bucket) < 3:
+                bucket.append(masked_line)
+        if len(fallback_snippets) >= 5 and len(matched_snippets_by_rule) >= 5:
+            break
+
+    items: List[Dict[str, Any]] = []
+    for q in list(quarantined_list)[:max_items]:
+        if not isinstance(q, dict):
+            continue
+        reasons = _dedupe_reasons(q.get("reasons") or [])
+        snippet = ""
+        for r in reasons:
+            cands = matched_snippets_by_rule.get(r.upper())
+            if cands:
+                snippet = cands[0]
+                break
+        if not snippet and fallback_snippets:
+            snippet = fallback_snippets[0]
+        items.append(
+            {
+                "chunk_index": int(q.get("chunk_index", 0) or 0),
+                "section_path": str(q.get("section_path") or ""),
+                "reasons": reasons or ["INGESTION_POLICY"],
+                "masked_excerpt": snippet,
+            }
+        )
+    return items
 
 BLOCKED_PATH_PARTS = {
     ".ssh",
@@ -92,6 +186,45 @@ def _is_sensitive_path(path: Path) -> bool:
     return False
 
 
+_WORD_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+
+def _extract_docx_text(path: Path) -> str:
+    """Extract plain text from a .docx OOXML archive using only stdlib (zip-bomb safe)."""
+    with zipfile.ZipFile(path, "r") as zf:
+        try:
+            info = zf.getinfo("word/document.xml")
+        except KeyError as exc:
+            raise ValueError(f"Invalid .docx archive (missing word/document.xml): {path.name}") from exc
+        max_uncompressed = MAX_FILE_BYTES * 5  # 50 MB uncompressed cap
+        if info.file_size > max_uncompressed:
+            raise ValueError(
+                f"DOCX uncompressed XML exceeds {max_uncompressed // (1024 * 1024)} MB safety limit: {path.name}"
+            )
+        raw_xml = zf.read(info)
+
+    root = ET.fromstring(raw_xml)  # nosec B314 — stdlib ElementTree does not expand external entities
+    paragraphs: List[str] = []
+    total = 0
+    for para in root.iter(f"{_WORD_NS}p"):
+        parts: List[str] = []
+        for elem in para.iter():
+            tag = elem.tag
+            if tag == f"{_WORD_NS}t" and elem.text:
+                parts.append(elem.text)
+            elif tag == f"{_WORD_NS}tab":
+                parts.append("\t")
+            elif tag == f"{_WORD_NS}br":
+                parts.append("\n")
+        line = "".join(parts).strip()
+        if line:
+            paragraphs.append(line)
+            total += len(line) + 1
+            if total >= MAX_FILE_CHARS:
+                break
+    return "\n".join(paragraphs)[:MAX_FILE_CHARS]
+
+
 def _extract_file_text(path: Path) -> str:
     size_bytes = path.stat().st_size
     if size_bytes > MAX_FILE_BYTES:
@@ -115,6 +248,9 @@ def _extract_file_text(path: Path) -> str:
             if total >= MAX_FILE_CHARS:
                 break
         return "\n\n".join(chunks)[:MAX_FILE_CHARS]
+
+    if ext == ".docx":
+        return _extract_docx_text(path)
 
     with path.open("r", encoding="utf-8", errors="replace") as fh:
         raw = fh.read(MAX_FILE_CHARS)
@@ -248,6 +384,11 @@ class LocalPathCrawler:
                 kept = prep.get("chunks") or []
                 q_count = int(prep.get("chunks_quarantined") or 0)
                 pii_count = int(prep.get("pii_redacted_count") or 0)
+                q_details = (
+                    extract_masked_quarantine_excerpts(self.pipeline, text, prep.get("quarantined") or [])
+                    if q_count > 0
+                    else []
+                )
                 self.kb_store.upsert_document(
                     doc_id=doc_id,
                     source_type="local_file",
@@ -265,10 +406,12 @@ class LocalPathCrawler:
                     {
                         "doc_id": doc_id,
                         "source_uri": uri,
+                        "title": f.name,
                         "status": "indexed",
                         "chunks_kept": len(kept),
                         "chunks_quarantined": q_count,
                         "pii_redacted_count": pii_count,
+                        "quarantined_details": q_details,
                     }
                 )
             except Exception as exc:

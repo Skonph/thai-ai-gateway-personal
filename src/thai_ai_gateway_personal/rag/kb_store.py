@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import sqlite3
 import threading
@@ -14,6 +15,81 @@ from typing import Any, Dict, List, Optional
 from thai_ai_gateway.optimizer.token_optimizer import _cosine, _embed_384
 
 _TOKEN_RE = re.compile(r"[A-Za-z0-9\u0E00-\u0E7F]{2,}")
+
+_STOPWORDS = frozenset(
+    {
+        "what",
+        "are",
+        "the",
+        "in",
+        "of",
+        "to",
+        "for",
+        "and",
+        "or",
+        "is",
+        "be",
+        "with",
+        "from",
+        "that",
+        "this",
+        "these",
+        "those",
+        "how",
+        "why",
+        "when",
+        "where",
+        "who",
+        "which",
+        "can",
+        "could",
+        "should",
+        "would",
+        "do",
+        "does",
+        "did",
+        "about",
+        "into",
+        "over",
+        "under",
+        "on",
+        "at",
+        "by",
+        "as",
+        "an",
+        "my",
+        "your",
+        "our",
+        "their",
+        "its",
+        "me",
+        "you",
+        "us",
+        "it",
+        "key",
+        "summarize",
+        "summarise",
+        "summary",
+        "explain",
+        "list",
+        "describe",
+        "tell",
+        "give",
+        "show",
+        "find",
+        "please",
+        "local",
+        "knowledge",
+        "base",
+        "document",
+        "documents",
+        "doc",
+        "docs",
+        "file",
+        "files",
+        "kb",
+    }
+)
 
 _UTILITY_PROMPT_MARKERS = (
     "### task:",
@@ -35,8 +111,26 @@ def is_openwebui_utility_prompt(text: str) -> bool:
     return any(marker in low for marker in _UTILITY_PROMPT_MARKERS)
 
 
+def _tokenize_list(text: str) -> List[str]:
+    return [t.lower() for t in _TOKEN_RE.findall(text or "")]
+
+
 def _tokenize(text: str) -> set[str]:
-    return {t.lower() for t in _TOKEN_RE.findall(text or "")}
+    return set(_tokenize_list(text))
+
+
+def _query_terms(text: str) -> List[str]:
+    all_toks = list(dict.fromkeys(_tokenize_list(text)))
+    filtered = [t for t in all_toks if t not in _STOPWORDS]
+    return filtered if filtered else all_toks
+
+
+def _term_matches_token(q_term: str, doc_tok: str) -> bool:
+    if q_term == doc_tok:
+        return True
+    if len(q_term) >= 4 and len(doc_tok) >= 4:
+        return q_term.startswith(doc_tok) or doc_tok.startswith(q_term)
+    return False
 
 
 def _lexical_overlap(query_tokens: set[str], doc_tokens: set[str]) -> float:
@@ -265,25 +359,75 @@ class LocalKBStore:
             "quarantined_chunks": int(q_cnt),
         }
 
-    def search(self, query: str, top_k: int = 5, min_score: float = 0.08) -> List[Dict[str, Any]]:
+    def search(
+        self,
+        query: str,
+        top_k: int = 5,
+        min_score: float = 0.08,
+        max_per_doc: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
         q_text = (query or "").strip()
         if not q_text:
             return []
         q_vec = _embed_384(q_text)
-        q_toks = _tokenize(q_text)
+        q_terms = _query_terms(q_text)
+        q_low = q_text.lower()
 
         with self._lock:
             rows = self._conn.execute("SELECT * FROM kb_chunks").fetchall()
 
-        scored: List[Dict[str, Any]] = []
+        if not rows:
+            return []
+
+        prepared: List[tuple[sqlite3.Row, List[str], set[str], set[str]]] = []
+        total_dl = 0
         for r in rows:
+            content_toks = _tokenize_list(r["content"])
+            content_set = set(content_toks)
+            uri_name = Path(str(r["source_uri"] or "")).name
+            meta_text = f"{r['title'] or ''} {r['section_path'] or ''} {uri_name}"
+            meta_set = set(_tokenize_list(meta_text))
+            prepared.append((r, content_toks, content_set, meta_set))
+            total_dl += len(content_toks)
+
+        n_docs = len(prepared)
+        avgdl = (total_dl / n_docs) if n_docs > 0 and total_dl > 0 else 1.0
+
+        idf: Dict[str, float] = {}
+        for t in q_terms:
+            df = sum(
+                1
+                for _r, _ct, c_set, m_set in prepared
+                if any(_term_matches_token(t, tok) for tok in (c_set | m_set))
+            )
+            idf[t] = math.log(1.0 + (n_docs - df + 0.5) / (df + 0.5))
+        total_idf = sum(idf.values()) or 1.0
+
+        scored: List[Dict[str, Any]] = []
+        for r, content_toks, _c_set, meta_set in prepared:
             emb = json.loads(r["embedding_json"])
             cos = max(0.0, float(_cosine(q_vec, emb)))
-            lex = _lexical_overlap(q_toks, _tokenize(r["content"]))
+
+            dl = len(content_toks)
+            content_sum = 0.0
+            meta_sum = 0.0
+            for t in q_terms:
+                tf = sum(1 for tok in content_toks if _term_matches_token(t, tok))
+                if tf > 0:
+                    denom = tf + 1.2 * (0.25 + 0.75 * (dl / avgdl))
+                    tf_sat = min(1.0, (tf * 2.2) / denom)
+                    content_sum += idf[t] * tf_sat
+                if any(_term_matches_token(t, tok) for tok in meta_set):
+                    meta_sum += idf[t]
+
+            lex_content = content_sum / total_idf
+            lex_meta = meta_sum / total_idf
             # Substring bonus for exact Thai phrases where whitespace tokenization may merge words
-            if len(q_text) >= 4 and q_text.lower() in str(r["content"]).lower():
-                lex = min(1.0, lex + 0.5)
-            score = round(0.65 * cos + 0.35 * lex, 4)
+            if len(q_text) >= 4 and q_low in str(r["content"]).lower():
+                lex_content = min(1.0, lex_content + 0.5)
+            lex = min(1.0, 0.75 * lex_content + 0.25 * lex_meta)
+
+            score = round(0.40 * cos + 0.60 * lex, 4)
             if score >= min_score:
                 scored.append(
                     {
@@ -299,7 +443,27 @@ class LocalKBStore:
                     }
                 )
         scored.sort(key=lambda x: x["score"], reverse=True)
-        return scored[: max(1, min(int(top_k), 20))]
+
+        k = max(1, min(int(top_k), 20))
+        cap = max(1, int(max_per_doc)) if max_per_doc is not None else (2 if k >= 3 else k)
+        selected: List[Dict[str, Any]] = []
+        skipped: List[Dict[str, Any]] = []
+        per_doc: Dict[str, int] = {}
+        for item in scored:
+            did = str(item["doc_id"])
+            if per_doc.get(did, 0) < cap:
+                selected.append(item)
+                per_doc[did] = per_doc.get(did, 0) + 1
+                if len(selected) >= k:
+                    break
+            else:
+                skipped.append(item)
+        if len(selected) < k:
+            for item in skipped:
+                selected.append(item)
+                if len(selected) >= k:
+                    break
+        return selected
 
     @staticmethod
     def format_rag_context(hits: List[Dict[str, Any]]) -> str:

@@ -17,7 +17,7 @@ COPY src ./src
 
 RUN pip install --no-cache-dir --upgrade pip "setuptools>=84.1.0" && \
     pip install --no-cache-dir -r requirements-docker.txt && \
-    pip install --no-cache-dir --no-deps "thai-ai-gateway @ git+https://github.com/Skonph/thai-ai-gateway.git@v1.5.1" && \
+    pip install --no-cache-dir --no-deps "thai-ai-gateway @ git+https://github.com/Skonph/thai-ai-gateway.git@v1.5.2" && \
     pip install --no-cache-dir --no-deps .
 
 # Stage 2: Minimal non-root runtime image (no git, no build toolchain)

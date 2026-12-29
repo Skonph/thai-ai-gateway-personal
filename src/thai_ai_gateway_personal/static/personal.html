@@ -46,10 +46,10 @@
       border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px;
     }
     nav button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
-    main { max-width: 1120px; margin: 20px auto; padding: 0 20px 48px; }
+    main { max-width: 1180px; margin: 20px auto; padding: 0 20px 48px; }
     .panel { display: none; }
     .panel.active { display: block; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 16px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 16px; }
     .card {
       background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 14px;
     }
@@ -59,6 +59,8 @@
       font-weight: 600; cursor: pointer; font-size: 13px; text-decoration: none; display: inline-block;
     }
     .btn.secondary { background: #fff; color: var(--ink); border: 1px solid var(--border); }
+    .btn.lang-btn { border: 1.5px solid #d97706; background: #fffbeb; color: #122033; }
+    .btn.lang-btn.active-th { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
     .btn.danger { background: var(--bad-soft); color: var(--bad); }
     .btn.small { padding: 5px 10px; font-size: 12px; }
     input, textarea, select {
@@ -82,53 +84,67 @@
     }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
     th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    .table-wrap { overflow-x: auto; }
     .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
     .toast { font-size: 13px; margin-top: 8px; color: var(--ok); font-weight: 600; }
     .err { color: var(--bad); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
   </style>
 </head>
 <body>
   <header>
     <div>
-      <h1>Thai AI Gateway — Personal Edition <span id="policyBadge" class="pill blue">policy-v1.0.0</span></h1>
-      <div class="sub" id="subtitle">Private Thai AI protection, readable policies &amp; local RAG on your own PC</div>
+      <h1><span data-i18n="appTitle">Thai AI Gateway — Personal Edition</span> <span id="policyBadge" class="pill blue">policy-v1.0.0</span></h1>
+      <div class="sub" id="subtitle" data-i18n="appSubtitle">Private Thai AI protection, readable policies &amp; local RAG on your own PC</div>
     </div>
     <div class="row">
-      <button class="btn secondary small" id="langBtn" type="button">ภาษาไทย / EN</button>
-      <a class="btn small" id="openWebUiLink" href="http://localhost:3000" target="_blank" rel="noopener noreferrer">Open WebUI (:3000)</a>
+      <button class="btn secondary small lang-btn" id="langBtn" type="button" aria-label="Switch language between Thai and English">🌐 EN · เปลี่ยนเป็นไทย</button>
+      <a class="btn small" id="openWebUiLink" href="http://localhost:3000" target="_blank" rel="noopener noreferrer" data-i18n="openWebUi">Open WebUI (:3000)</a>
     </div>
   </header>
 
   <nav>
-    <button class="active" type="button" data-tab="overview">Overview &amp; Providers</button>
-    <button type="button" data-tab="policies">Active Policies (policy-v1.0.0)</button>
-    <button type="button" data-tab="finops">FinOps &amp; Optimizer (USD/THB)</button>
-    <button type="button" data-tab="kb">Local KB &amp; Crawler</button>
-    <button type="button" data-tab="companion">True AI Hub Companion &amp; Feedback</button>
+    <button class="active" type="button" data-tab="overview" data-i18n="tabOverview">Overview &amp; Providers</button>
+    <button type="button" data-tab="policies" data-i18n="tabPolicies">Active Policies (policy-v1.0.0)</button>
+    <button type="button" data-tab="audit" data-i18n="tabAudit">Audit Logs (7-Day)</button>
+    <button type="button" data-tab="finops" data-i18n="tabFinops">FinOps &amp; Optimizer (USD/THB)</button>
+    <button type="button" data-tab="kb" data-i18n="tabKb">Local KB &amp; Crawler</button>
+    <button type="button" data-tab="companion" data-i18n="tabCompanion">True AI Hub Companion</button>
+    <button type="button" data-tab="feedback" data-i18n="tabFeedback">Feedback</button>
   </nav>
 
   <main>
     <section id="tab-overview" class="panel active">
       <div class="grid">
-        <div class="card"><div class="sub">PII Masked</div><div class="kpi" id="kpiPii">0</div></div>
-        <div class="card"><div class="sub">Threats Blocked</div><div class="kpi" id="kpiBlocked">0</div></div>
-        <div class="card"><div class="sub">Chunks Quarantined</div><div class="kpi" id="kpiQuarantined">0</div></div>
-        <div class="card"><div class="sub">Local KB Docs</div><div class="kpi" id="kpiDocs">0</div></div>
-        <div class="card"><div class="sub">Lossless Optimizer Saving</div><div class="kpi" id="kpiSavings">0%</div><div class="sub" id="kpiSavingsSub">$0.0000 / ฿0.00</div></div>
+        <div class="card"><div class="sub" data-i18n="kpiPii">PII Masked</div><div class="kpi" id="kpiPii">0</div></div>
+        <div class="card"><div class="sub" data-i18n="kpiBlocked">Threats Blocked</div><div class="kpi" id="kpiBlocked">0</div></div>
+        <div class="card"><div class="sub" data-i18n="kpiQuarantined">Chunks Quarantined</div><div class="kpi" id="kpiQuarantined">0</div></div>
+        <div class="card"><div class="sub" data-i18n="kpiDocs">Local KB Docs</div><div class="kpi" id="kpiDocs">0</div></div>
+        <div class="card"><div class="sub" data-i18n="kpiSavings">Lossless Optimizer Saving</div><div class="kpi" id="kpiSavings">0%</div><div class="sub" id="kpiSavingsSub">$0.0000 / ฿0.00</div></div>
+        <div class="card"><div class="sub" data-i18n="kpiAuditEvents">Audit Events (7-Day)</div><div class="kpi" id="kpiAudit">0</div><div class="sub" id="kpiAuditChain">EMPTY</div></div>
       </div>
 
       <div class="card">
-        <h3 style="margin-top:0">Connected LLM Providers (Direct API &amp; Safe Companion)</h3>
-        <table>
-          <thead><tr><th>Provider</th><th>Integration</th><th>Model / Endpoint</th><th>Residency &amp; Status</th></tr></thead>
-          <tbody id="providersBody"></tbody>
-        </table>
+        <h3 style="margin-top:0" data-i18n="providersTitle">Connected LLM Providers (Direct API &amp; Safe Companion)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th data-i18n="colProvider">Provider</th>
+                <th data-i18n="colIntegration">Integration</th>
+                <th data-i18n="colModelEndpoint">Model / Endpoint</th>
+                <th data-i18n="colResidencyStatus">Residency &amp; Status</th>
+              </tr>
+            </thead>
+            <tbody id="providersBody"></tbody>
+          </table>
+        </div>
       </div>
 
       <div class="card">
-        <h3 style="margin-top:0">Zero-Manual-Setup for Other AI Tools</h3>
-        <p class="sub">Paste <code>AI_INSTALL_PROMPT.md</code> into Antigravity, Cursor, Claude Code, ChatGPT/Codex, or Gemini CLI to auto-configure your environment.</p>
-        <button class="btn secondary" id="copySetupBtn" type="button">Copy AI Setup Prompt</button>
+        <h3 style="margin-top:0" data-i18n="setupTitle">Zero-Manual-Setup for Other AI Tools</h3>
+        <p class="sub" data-i18n="setupDesc">Paste AI_INSTALL_PROMPT.md into Antigravity, Cursor, Claude Code, ChatGPT/Codex, or Gemini CLI to auto-configure your environment.</p>
+        <button class="btn secondary" id="copySetupBtn" type="button" data-i18n="copySetupBtn">Copy AI Setup Prompt</button>
         <span id="setupCopyStatus" class="toast"></span>
       </div>
     </section>
@@ -137,7 +153,7 @@
       <div class="card">
         <div class="row" style="justify-content:space-between">
           <div>
-            <h3 style="margin:0">What Your Gateway Enforces Right Now</h3>
+            <h3 style="margin:0" data-i18n="policiesTitle">What Your Gateway Enforces Right Now</h3>
             <div class="sub" id="bundleMeta">Loading policy-v1.0.0 verification...</div>
           </div>
           <span id="bundleStatusPill" class="pill ok">VERIFIED</span>
@@ -146,63 +162,133 @@
       <div id="policiesContainer"></div>
     </section>
 
+    <section id="tab-audit" class="panel">
+      <div class="card">
+        <div class="row" style="justify-content:space-between;align-items:flex-start">
+          <div style="flex:1;min-width:260px">
+            <h3 style="margin:0" data-i18n="auditTitle">Regulatory Audit Logs (7-Day Rolling, Tamper-Evident)</h3>
+            <div class="sub" data-i18n="auditSubtitle">Standardized tgwp-audit-v1.0 · Aligned with PDPA Thailand B.E. 2562, ISO/IEC 27001 A.8.15, NIST SP 800-92 &amp; OCSF 2004. Zero raw PII stored.</div>
+            <div class="sub" id="auditRetentionMeta" style="margin-top:4px">Retention: 7 days</div>
+          </div>
+          <span id="auditChainPill" class="pill blue">EMPTY</span>
+        </div>
+        <div class="row" style="margin-top:12px;align-items:flex-end">
+          <div style="width:180px">
+            <label for="auditActionFilter" data-i18n="auditFilterLabel">Filter by Action</label>
+            <select id="auditActionFilter" style="margin-bottom:0">
+              <option value="" data-i18n="auditFilterAll">All Actions</option>
+              <option value="MASK">MASK</option>
+              <option value="BLOCK">BLOCK</option>
+              <option value="QUARANTINE">QUARANTINE</option>
+            </select>
+          </div>
+          <div style="width:200px">
+            <label for="auditRuleFilter" data-i18n="auditRuleFilterLabel">Rule / Statute Filter</label>
+            <input id="auditRuleFilter" data-i18n-placeholder="auditRuleFilterPh" placeholder="e.g. PDPA or THAI_MOBILE" style="margin-bottom:0" />
+          </div>
+          <button class="btn secondary small" id="refreshAuditBtn" type="button" data-i18n="auditRefreshBtn">Refresh</button>
+          <button class="btn secondary small" id="exportAuditJsonlBtn" type="button" data-export-format="jsonl" data-i18n="auditExportJsonl">Export JSONL (SIEM)</button>
+          <button class="btn secondary small" id="exportAuditCsvBtn" type="button" data-export-format="csv" data-i18n="auditExportCsv">Export CSV (Excel)</button>
+          <button class="btn small" id="exportAuditBundleBtn" type="button" data-export-format="bundle" data-i18n="auditExportBundle">Auditor Attestation Bundle</button>
+        </div>
+        <div id="auditExportStatus" class="toast"></div>
+      </div>
+
+      <div class="grid">
+        <div class="card"><div class="sub" data-i18n="auditKpiTotal">Total Rule Hits (7d)</div><div class="kpi" id="auditTotalCount">0</div></div>
+        <div class="card"><div class="sub" data-i18n="auditKpiMask">Masked (MASK)</div><div class="kpi" id="auditMaskCount">0</div></div>
+        <div class="card"><div class="sub" data-i18n="auditKpiBlock">Blocked (BLOCK)</div><div class="kpi" id="auditBlockCount">0</div></div>
+        <div class="card"><div class="sub" data-i18n="auditKpiQuarantine">Quarantined (QUARANTINE)</div><div class="kpi" id="auditQuarantineCount">0</div></div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0" data-i18n="auditTableTitle">Recent Rule-Hit Events</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th data-i18n="colAuditTime">Time (ICT)</th>
+                <th data-i18n="colAuditSource">Endpoint / Model</th>
+                <th data-i18n="colAuditAction">Action</th>
+                <th data-i18n="colAuditRules">Matched Rules &amp; Statutes</th>
+                <th data-i18n="colAuditEvidence">Masked Evidence (No Raw PII)</th>
+                <th data-i18n="colAuditHash">Integrity Hash</th>
+              </tr>
+            </thead>
+            <tbody id="auditLogsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <section id="tab-finops" class="panel">
       <div class="card">
         <div class="row" style="justify-content:space-between;align-items:flex-end">
           <div style="flex:1;min-width:260px">
-            <h3 style="margin:0">Real-Time USD &amp; THB Chargeback</h3>
+            <h3 style="margin:0" data-i18n="finopsTitle">Real-Time USD &amp; THB Chargeback</h3>
             <div class="sub" id="exchangeRateMeta">Exchange rate: 1 USD = 34.50 THB (default)</div>
           </div>
           <div class="row" style="align-items:flex-end">
             <div style="width:220px">
-              <label for="thbRateInput">THB per 1 USD (Enter = default)</label>
+              <label for="thbRateInput" data-i18n="rateLabel">THB per 1 USD (Enter = default)</label>
               <input id="thbRateInput" type="number" step="0.01" min="1" max="1000" placeholder="34.5 (Enter for default)" style="margin-bottom:0" />
             </div>
-            <button class="btn small" id="applyRateBtn" type="button">Apply Rate</button>
-            <button class="btn secondary small" id="resetRateBtn" type="button">Use Default</button>
+            <button class="btn small" id="applyRateBtn" type="button" data-i18n="applyRateBtn">Apply Rate</button>
+            <button class="btn secondary small" id="resetRateBtn" type="button" data-i18n="resetRateBtn">Use Default</button>
           </div>
         </div>
         <div id="rateStatus" class="toast"></div>
       </div>
 
       <div class="grid">
-        <div class="card"><div class="sub">Actual Spend</div><div class="kpi" id="finActualUsd">$0.0000</div><div class="sub" id="finActualThb">฿0.00 THB</div></div>
-        <div class="card"><div class="sub">Unoptimized Baseline</div><div class="kpi" id="finBaselineUsd">$0.0000</div><div class="sub" id="finBaselineThb">฿0.00 THB</div></div>
-        <div class="card"><div class="sub">Total Saved vs. Non-Lossless</div><div class="kpi" id="finSavedPct">0%</div><div class="sub" id="finSavedAmt">$0.0000 / ฿0.00 THB</div></div>
-        <div class="card"><div class="sub">Tokens Saved</div><div class="kpi" id="finTokensPct">0%</div><div class="sub" id="finTokensSub">0 / 0 baseline tokens</div></div>
-        <div class="card"><div class="sub">Cache Hit Rate</div><div class="kpi" id="finCachePct">0%</div><div class="sub" id="finReqSub">0 requests</div></div>
-        <div class="card"><div class="sub">Avg Input Quality</div><div class="kpi" id="finIqScore">1.00</div><div class="sub" id="finIqChars">0 noise chars cleaned</div></div>
+        <div class="card"><div class="sub" data-i18n="finActual">Actual Spend</div><div class="kpi" id="finActualUsd">$0.0000</div><div class="sub" id="finActualThb">฿0.00 THB</div></div>
+        <div class="card"><div class="sub" data-i18n="finBaseline">Unoptimized Baseline</div><div class="kpi" id="finBaselineUsd">$0.0000</div><div class="sub" id="finBaselineThb">฿0.00 THB</div></div>
+        <div class="card"><div class="sub" data-i18n="finSaved">Total Saved vs. Non-Lossless</div><div class="kpi" id="finSavedPct">0%</div><div class="sub" id="finSavedAmt">$0.0000 / ฿0.00 THB</div></div>
+        <div class="card"><div class="sub" data-i18n="finTokens">Tokens Saved</div><div class="kpi" id="finTokensPct">0%</div><div class="sub" id="finTokensSub">0 / 0 baseline tokens</div></div>
+        <div class="card"><div class="sub" data-i18n="finCache">Cache Hit Rate</div><div class="kpi" id="finCachePct">0%</div><div class="sub" id="finReqSub">0 requests</div></div>
+        <div class="card"><div class="sub" data-i18n="finIq">Avg Input Quality</div><div class="kpi" id="finIqScore">1.00</div><div class="sub" id="finIqChars">0 noise chars cleaned</div></div>
       </div>
 
       <div class="card">
-        <h3 style="margin-top:0">Spend Breakdown by Model</h3>
-        <table>
-          <thead><tr><th>Provider</th><th>Model</th><th>Requests</th><th>Tokens</th><th>Cost (USD)</th><th>Cost (THB)</th></tr></thead>
-          <tbody id="finModelsBody"></tbody>
-        </table>
+        <h3 style="margin-top:0" data-i18n="finModelsTitle">Spend Breakdown by Model</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th data-i18n="colProvider">Provider</th>
+                <th data-i18n="colModel">Model</th>
+                <th data-i18n="colRequests">Requests</th>
+                <th data-i18n="colTokens">Tokens</th>
+                <th data-i18n="colCostUsd">Cost (USD)</th>
+                <th data-i18n="colCostThb">Cost (THB)</th>
+              </tr>
+            </thead>
+            <tbody id="finModelsBody"></tbody>
+          </table>
+        </div>
       </div>
 
       <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));">
         <div class="card">
-          <h3 style="margin-top:0">5-Stage Lossless Optimizer</h3>
+          <h3 style="margin-top:0" data-i18n="optStagesTitle">5-Stage Lossless Optimizer</h3>
           <div id="optStagesContainer"></div>
         </div>
         <div class="card">
-          <h3 style="margin-top:0">Bilingual Input Quality Engine (TH/EN)</h3>
+          <h3 style="margin-top:0" data-i18n="iqTitle">Bilingual Input Quality Engine (TH/EN)</h3>
           <div id="iqFlagsContainer"></div>
         </div>
       </div>
       <div class="card">
-        <button class="btn" id="saveOptBtn" type="button">Save Optimizer &amp; Input Quality Settings</button>
+        <button class="btn" id="saveOptBtn" type="button" data-i18n="saveOptBtn">Save Optimizer &amp; Input Quality Settings</button>
         <span id="optSaveStatus" class="toast"></span>
       </div>
 
       <div class="card">
-        <h3 style="margin-top:0">Live Before vs. After Optimization Preview (Zero Cost)</h3>
-        <p class="sub">Paste messy Thai/English text or indented JSON below (PII is masked automatically before preview).</p>
-        <label for="optPreviewInput">Input Text</label>
+        <h3 style="margin-top:0" data-i18n="optPreviewTitle">Live Before vs. After Optimization Preview (Zero Cost)</h3>
+        <p class="sub" data-i18n="optPreviewDesc">Paste messy Thai/English text or indented JSON below (PII is masked automatically before preview).</p>
+        <label for="optPreviewInput" data-i18n="optPreviewLabel">Input Text</label>
         <textarea id="optPreviewInput" rows="4" placeholder="Example: &lt;p&gt;เเบบสอบถาม   เบอร์ 0944901963&lt;/p&gt; {&quot;item&quot;:   &quot;solar&quot;,    &quot;qty&quot;:   2}"></textarea>
-        <button class="btn secondary" id="optPreviewBtn" type="button">Preview Lossless Optimization</button>
+        <button class="btn secondary" id="optPreviewBtn" type="button" data-i18n="optPreviewBtn">Preview Lossless Optimization</button>
         <div id="optPreviewResult" style="margin-top:10px"></div>
       </div>
     </section>
@@ -210,73 +296,106 @@
     <section id="tab-kb" class="panel">
       <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));">
         <div class="card">
-          <h3 style="margin-top:0">Crawl Local File or Folder</h3>
-          <label for="crawlPathInput">Path inside approved folder (e.g. ./knowledge_base)</label>
+          <h3 style="margin-top:0" data-i18n="crawlPathTitle">Crawl Local File or Folder</h3>
+          <label for="crawlPathInput" data-i18n="crawlPathLabel">Path inside approved folder (e.g. ./knowledge_base)</label>
           <input id="crawlPathInput" placeholder="./knowledge_base" value="./knowledge_base" />
-          <button class="btn" id="crawlPathBtn" type="button">Crawl &amp; Index Local Path</button>
+          <button class="btn" id="crawlPathBtn" type="button" data-i18n="crawlPathBtn">Crawl &amp; Index Local Path</button>
           <div id="crawlPathStatus" class="toast"></div>
         </div>
         <div class="card">
-          <h3 style="margin-top:0">Crawl Public Web URL (SSRF-Safe)</h3>
-          <label for="crawlUrlInput">Web URL (http/https public site only)</label>
+          <h3 style="margin-top:0" data-i18n="crawlUrlTitle">Crawl Public Web URL (SSRF-Safe)</h3>
+          <label for="crawlUrlInput" data-i18n="crawlUrlLabel">Web URL (http/https public site only)</label>
           <input id="crawlUrlInput" placeholder="https://example.com/docs" />
           <div class="row">
-            <div style="flex:1"><label for="crawlDepth">Max Depth (0–2)</label><input id="crawlDepth" type="number" min="0" max="2" value="1" /></div>
-            <div style="flex:1"><label for="crawlPages">Max Pages (1–25)</label><input id="crawlPages" type="number" min="1" max="25" value="10" /></div>
+            <div style="flex:1"><label for="crawlDepth" data-i18n="crawlDepthLabel">Max Depth (0–2)</label><input id="crawlDepth" type="number" min="0" max="2" value="1" /></div>
+            <div style="flex:1"><label for="crawlPages" data-i18n="crawlPagesLabel">Max Pages (1–25)</label><input id="crawlPages" type="number" min="1" max="25" value="10" /></div>
           </div>
-          <button class="btn" id="crawlUrlBtn" type="button">Crawl &amp; Index URL</button>
+          <button class="btn" id="crawlUrlBtn" type="button" data-i18n="crawlUrlBtn">Crawl &amp; Index URL</button>
           <div id="crawlUrlStatus" class="toast"></div>
         </div>
       </div>
 
       <div class="card">
-        <h3 style="margin-top:0">Search Your Local Knowledge Base</h3>
+        <h3 style="margin-top:0" data-i18n="kbSearchTitle">Search Your Local Knowledge Base</h3>
         <div class="row">
-          <input id="kbSearchInput" placeholder="Search notes or crawled docs..." style="flex:1;margin:0" />
-          <button class="btn secondary" id="kbSearchBtn" type="button">Search</button>
+          <input id="kbSearchInput" data-i18n-placeholder="kbSearchPh" placeholder="Search notes or crawled docs..." style="flex:1;margin:0" />
+          <button class="btn secondary" id="kbSearchBtn" type="button" data-i18n="kbSearchBtn">Search</button>
         </div>
         <div id="kbSearchResults" style="margin-top:10px"></div>
       </div>
 
       <div class="card">
-        <h3 style="margin-top:0">Indexed Documents</h3>
-        <table>
-          <thead><tr><th>Title</th><th>Type</th><th>Chunks</th><th>Quarantined</th><th>PII Masked</th><th>Action</th></tr></thead>
-          <tbody id="kbDocsBody"></tbody>
-        </table>
+        <h3 style="margin-top:0" data-i18n="kbDocsTitle">Indexed Documents</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th data-i18n="colDocTitle">Title</th>
+                <th data-i18n="colDocType">Type</th>
+                <th data-i18n="colDocChunks">Chunks</th>
+                <th data-i18n="colDocQuarantined">Quarantined</th>
+                <th data-i18n="colDocPii">PII Masked</th>
+                <th data-i18n="colDocAction">Action</th>
+              </tr>
+            </thead>
+            <tbody id="kbDocsBody"></tbody>
+          </table>
+        </div>
       </div>
     </section>
 
     <section id="tab-companion" class="panel">
       <div class="card">
-        <h3 style="margin-top:0">Safe Companion for True AI Hub Personal (Web/Mobile App)</h3>
-        <p class="sub">True AI Hub Personal currently has no public API keys. Prepare a PDPA-scrubbed + Local-RAG-grounded prompt here, then paste safely into True AI Hub.</p>
-        <label for="companionPrompt">Your Prompt</label>
-        <textarea id="companionPrompt" rows="3" placeholder="Ask a question (Thai IDs, phone numbers &amp; bank accounts will be masked automatically)..."></textarea>
+        <h3 style="margin-top:0" data-i18n="companionTitle">Safe Companion for True AI Hub Personal (Web/Mobile App)</h3>
+        <p class="sub" data-i18n="companionDesc">True AI Hub Personal currently has no public API keys. Prepare a PDPA-scrubbed + Local-RAG-grounded prompt here, then paste safely into True AI Hub.</p>
+        <label for="companionPrompt" data-i18n="companionPromptLabel">Your Prompt</label>
+        <textarea id="companionPrompt" rows="4" data-i18n-placeholder="companionPromptPh" placeholder="Ask a question (Thai IDs, phone numbers &amp; bank accounts will be masked automatically)..."></textarea>
         <div class="row">
-          <label style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="companionRag" checked style="width:auto;margin:0" /> Include Local KB Citations</label>
-          <button class="btn" id="prepareCompanionBtn" type="button">Prepare Safe Prompt</button>
-          <a class="btn secondary" href="https://trueaihub.ai/packages/personal" target="_blank" rel="noopener noreferrer">Open True AI Hub</a>
+          <label style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="companionRag" checked style="width:auto;margin:0" /> <span data-i18n="companionRagLabel">Include Local KB Citations</span></label>
+          <button class="btn" id="prepareCompanionBtn" type="button" data-i18n="companionBtn">Prepare Safe Prompt</button>
+          <a class="btn secondary" href="https://trueaihub.ai/packages/personal" target="_blank" rel="noopener noreferrer" data-i18n="companionOpenBtn">Open True AI Hub</a>
         </div>
         <div id="companionResult" style="margin-top:10px"></div>
       </div>
+    </section>
+
+    <section id="tab-feedback" class="panel">
+      <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));">
+        <div class="card">
+          <strong data-i18n="fbGuideBugTitle">Bug Report</strong>
+          <p class="sub" style="margin:6px 0 0" data-i18n="fbGuideBugDesc">Something crashed, looked wrong, or failed to index? Share steps to reproduce.</p>
+        </div>
+        <div class="card">
+          <strong data-i18n="fbGuidePolicyTitle">Policy Proposal / False Positive</strong>
+          <p class="sub" style="margin:6px 0 0" data-i18n="fbGuidePolicyDesc">A rule blocked a safe message or missed a risk? Include the Rule ID from Active Policies.</p>
+        </div>
+        <div class="card">
+          <strong data-i18n="fbGuideFeatTitle">Feature Request</strong>
+          <p class="sub" style="margin:6px 0 0" data-i18n="fbGuideFeatDesc">Suggest a new file format, Thai workflow, or connector you want next.</p>
+        </div>
+      </div>
 
       <div class="card">
-        <h3 style="margin-top:0">Send Feedback to Developer (Zero-PII)</h3>
-        <p class="sub">Automatically scrubs any PII and removes API keys/local paths before creating a pre-filled GitHub Issue link.</p>
-        <label for="fbCategory">Category</label>
+        <div class="row" style="justify-content:space-between">
+          <div>
+            <h3 style="margin:0" data-i18n="fbTitle">Send Feedback to Developer (Zero-PII)</h3>
+            <p class="sub" style="margin:4px 0 12px" data-i18n="fbDesc">Automatically scrubs any PII and removes API keys/local paths before creating a pre-filled GitHub Issue link.</p>
+          </div>
+          <span class="pill ok" data-i18n="fbZeroPiiBadge">Zero-PII Protected</span>
+        </div>
+        <label for="fbCategory" data-i18n="fbCatLabel">Category</label>
         <select id="fbCategory">
-          <option value="bug_report">Bug Report</option>
-          <option value="policy_proposal">New Policy / False Positive</option>
-          <option value="feature_request">Feature Request</option>
+          <option value="bug_report" data-i18n="fbOptBug">Bug Report</option>
+          <option value="policy_proposal" data-i18n="fbOptPolicy">New Policy / False Positive</option>
+          <option value="feature_request" data-i18n="fbOptFeature">Feature Request</option>
         </select>
-        <label for="fbRuleId">Related Policy Rule ID (optional)</label>
-        <input id="fbRuleId" placeholder="e.g. cbrn_dual_use_synthesis_evasion" />
-        <label for="fbTitle">Title</label>
-        <input id="fbTitle" placeholder="Short summary of the issue or idea" />
-        <label for="fbDesc">Description</label>
-        <textarea id="fbDesc" rows="3" placeholder="Describe what happened or what policy/feature you want..."></textarea>
-        <button class="btn" id="prepareFeedbackBtn" type="button">Generate Zero-PII Issue Link</button>
+        <label for="fbRuleId" data-i18n="fbRuleLabel">Related Policy Rule ID (optional)</label>
+        <input id="fbRuleId" data-i18n-placeholder="fbRulePh" placeholder="e.g. cbrn_dual_use_synthesis_evasion" />
+        <label for="fbTitle" data-i18n="fbSummaryLabel">Title</label>
+        <input id="fbTitle" data-i18n-placeholder="fbSummaryPh" placeholder="Short summary of the issue or idea" />
+        <label for="fbDesc" data-i18n="fbDetailLabel">Description</label>
+        <textarea id="fbDesc" rows="4" data-i18n-placeholder="fbDetailPh" placeholder="Describe what happened or what policy/feature you want..."></textarea>
+        <button class="btn" id="prepareFeedbackBtn" type="button" data-i18n="fbSubmitBtn">Generate Zero-PII Issue Link</button>
         <div id="fbResult" style="margin-top:10px"></div>
       </div>
     </section>

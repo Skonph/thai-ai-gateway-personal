@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from fastapi import Cookie, FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from thai_ai_gateway.api import create_admin_router, create_gateway_router
@@ -20,6 +20,7 @@ from thai_ai_gateway.pipeline import GatewayPipeline, GatewayPipelineError
 from thai_ai_gateway.security.threat_pack_engine import ThreatPackRegistry
 
 from . import __core_gateway_pin__, __version__
+from .audit_log import RegulatoryAuditStore, classify_quarantine_reason
 from .companion import prepare_safe_web_prompt, verify_web_response
 from .config import PersonalSettings
 from .feedback import prepare_feedback_submission
@@ -251,6 +252,7 @@ def create_personal_app(
     session_secret = hashlib.sha256(f"tgwp-session:{personal_key}".encode("utf-8")).digest()
 
     kb_store = LocalKBStore(cfg.kb_db_path)
+    audit_store = RegulatoryAuditStore(cfg.audit_db_path, retention_days=cfg.audit_retention_days)
     local_crawler = LocalPathCrawler(
         kb_store,
         pipeline,
@@ -263,8 +265,130 @@ def create_personal_app(
     app.state.personal_key = personal_key
     app.state.policy_verification = policy_verification
     app.state.kb_store = kb_store
+    app.state.audit_store = audit_store
     app.state.local_crawler = local_crawler
     app.state.web_crawler = web_crawler
+
+    def _policy_ctx() -> Dict[str, Any]:
+        pv = verify_policy_bundle(cfg.policy_dir)
+        m_path = cfg.policy_dir / "manifest.json"
+        m_sha = hashlib.sha256(m_path.read_bytes()).hexdigest() if m_path.exists() else ""
+        return {
+            "bundle_id": pv.get("bundle_id", "thai-ai-gateway-frontier-threat-packs"),
+            "bundle_version": pv.get("bundle_version", "policy-v1.0.0"),
+            "manifest_sha256": m_sha,
+            "bundle_verified": bool(pv.get("verified", False)),
+            "_verification": pv,
+        }
+
+    def _auth_method(authorization: str) -> str:
+        return "bearer_key" if (authorization or "").strip() else "session_cookie"
+
+    def _sha256_text(text: str) -> str:
+        return hashlib.sha256((text or "").encode("utf-8")).hexdigest()
+
+    def _rules_from_gov(gov: Dict[str, Any]) -> tuple[list[Dict[str, Any]], int, str, bool]:
+        rules: list[Dict[str, Any]] = []
+        pii_total = 0
+        gov_action = str(gov.get("action") or "").upper()
+        is_blocked = bool(gov.get("blocked")) or ("BLOCK" in gov_action)
+        for pf in gov.get("pii_findings") or []:
+            if not isinstance(pf, dict):
+                continue
+            cat = str(pf.get("category") or "PII").strip()
+            act = str(pf.get("action") or "mask_partial").lower()
+            cnt = max(1, int(pf.get("count") or 1))
+            if "block" in act:
+                mapped_act = "BLOCK"
+                is_blocked = True
+            elif "mask" in act or "redact" in act:
+                mapped_act = "MASK"
+                pii_total += cnt
+            else:
+                mapped_act = "MASK"
+            rules.append(
+                {
+                    "rule_id": cat,
+                    "category": "PDPA_PII",
+                    "statute": "PDPA_2562_SEC_26" if cat in ("THAI_NATIONAL_ID", "PASSPORT_NO") else "PDPA_2562",
+                    "action": mapped_act,
+                    "count": cnt,
+                }
+            )
+        pb = gov.get("policy_bundle") or {}
+        for h in (pb.get("hits") or []) if isinstance(pb, dict) else []:
+            if not isinstance(h, dict):
+                continue
+            rid = str(h.get("rule_id") or h.get("pack_id") or "POLICY_RULE").strip()
+            rules.append(
+                {
+                    "rule_id": rid,
+                    "category": "POLICY_BUNDLE",
+                    "statute": str(h.get("statute") or "POLICY_V1_0_0"),
+                    "action": "BLOCK" if is_blocked else "MASK",
+                    "count": 1,
+                }
+            )
+        existing_stats = {r["statute"] for r in rules if r.get("statute")}
+        for st in gov.get("statutes_triggered") or []:
+            s = str(st).strip()
+            if s and s not in existing_stats:
+                rules.append(
+                    {
+                        "rule_id": s,
+                        "category": "STATUTORY_COMPLIANCE",
+                        "statute": s,
+                        "action": "BLOCK" if is_blocked else "MASK",
+                        "count": 1,
+                    }
+                )
+        sev = "HIGH" if is_blocked else ("MEDIUM" if pii_total > 0 else "LOW")
+        return rules, pii_total, sev, is_blocked
+
+    def _record_block_from_exc(
+        *,
+        endpoint: str,
+        raw_input: str,
+        model: str,
+        status_code: int,
+        detail: Any,
+        auth_header: str,
+    ) -> None:
+        reasons: list[str] = []
+        if isinstance(detail, dict):
+            if isinstance(detail.get("reasons"), list):
+                reasons.extend(str(x) for x in detail["reasons"])
+            elif isinstance(detail.get("block_reasons"), list):
+                reasons.extend(str(x) for x in detail["block_reasons"])
+            if detail.get("error"):
+                reasons.append(str(detail["error"]))
+            elif detail.get("message"):
+                reasons.append(str(detail["message"]))
+        elif detail:
+            reasons.append(str(detail)[:160])
+        matched = [
+            {
+                "rule_id": r[:80],
+                "category": "SECURITY_GUARDRAIL",
+                "statute": "POLICY_V1_0_0",
+                "action": "BLOCK",
+                "count": 1,
+            }
+            for r in (reasons[:6] or ["POLICY_BLOCK"])
+        ]
+        audit_store.record_event(
+            action="BLOCK",
+            severity="HIGH",
+            http_status=status_code,
+            endpoint=endpoint,
+            model=model,
+            provider="Thai AI Gateway Guardrail",
+            matched_rules=matched,
+            policy_context=_policy_ctx(),
+            input_sha256=_sha256_text(raw_input),
+            masked_excerpt=f"Request blocked by policy ({', '.join(r[:60] for r in reasons[:3]) or 'guardrail'})",
+            auth_method=_auth_method(auth_header),
+        )
 
     # TGWP-F-01: DNS rebinding defense via TrustedHostMiddleware
     app.add_middleware(
@@ -386,15 +510,65 @@ def create_personal_app(
             elif req.model == "personal-rag":
                 effective_req = req.model_copy(update={"model": "personal-auto"})
 
-            result = core_chat_handler(
-                req=effective_req,
-                request=request,
-                authorization=auth_header,
-                x_gateway_function=x_gateway_function,
-            )
+            try:
+                result = core_chat_handler(
+                    req=effective_req,
+                    request=request,
+                    authorization=auth_header,
+                    x_gateway_function=x_gateway_function,
+                )
+            except HTTPException as exc:
+                if exc.status_code in (400, 403):
+                    _record_block_from_exc(
+                        endpoint="/v1/chat/completions",
+                        raw_input=last_user,
+                        model=req.model,
+                        status_code=exc.status_code,
+                        detail=exc.detail,
+                        auth_header=authorization,
+                    )
+                raise
+            except GatewayPipelineError as exc:
+                if exc.status_code in (400, 403):
+                    _record_block_from_exc(
+                        endpoint="/v1/chat/completions",
+                        raw_input=last_user,
+                        model=req.model,
+                        status_code=exc.status_code,
+                        detail=str(exc),
+                        auth_header=authorization,
+                    )
+                raise
+
             if isinstance(result, dict):
                 gov = result.get("governance") or {}
                 choices = result.get("choices") or []
+                rules, pii_total, sev, is_blocked = _rules_from_gov(gov)
+                if not is_blocked and choices and isinstance(choices[0], dict):
+                    if choices[0].get("finish_reason") == "content_filter":
+                        is_blocked = True
+                        sev = "HIGH"
+                if rules:
+                    excerpt = (
+                        str(gov.get("sanitized_prompt") or "").strip()
+                        or f"Blocked by gateway ({gov.get('action') or 'policy'})"
+                        if is_blocked
+                        else str(gov.get("sanitized_prompt") or "")
+                    )
+                    audit_store.record_event(
+                        action="BLOCK" if is_blocked else "MASK",
+                        severity=sev,
+                        http_status=200,
+                        endpoint="/v1/chat/completions",
+                        model=str(result.get("model") or req.model),
+                        provider=str(gov.get("provider") or "Thai AI Gateway Guardrail"),
+                        matched_rules=rules,
+                        policy_context=_policy_ctx(),
+                        input_sha256=_sha256_text(last_user),
+                        masked_excerpt=excerpt,
+                        pii_redacted_count=pii_total,
+                        auth_method=_auth_method(authorization),
+                    )
                 if choices and isinstance(choices[0], dict):
                     msg = choices[0].get("message") or {}
                     content = str(msg.get("content") or "")
@@ -445,8 +619,61 @@ def create_personal_app(
             "kb_stats": kb_stats,
             "allowed_crawl_roots_count": len(cfg.allowed_crawl_roots),
             "protection_counters": report["summary_counters"],
+            "audit_log_summary": audit_store.verify_chain(),
             "feedback_repo": cfg.feedback_github_repo,
         }
+
+    @app.get("/v1/personal/audit-logs")
+    def personal_audit_logs(
+        days: int = Query(default=7, ge=1, le=7),
+        action: str = Query(default=""),
+        rule_id: str = Query(default=""),
+        limit: int = Query(default=200, ge=1, le=1000),
+        authorization: str = Header(default=""),
+        tgwp_session: str = Cookie(default=""),
+    ) -> Dict[str, Any]:
+        _require_auth(authorization, tgwp_session)
+        events = audit_store.query_events(days=days, action=action or None, rule_id=rule_id or None, limit=limit)
+        return {
+            "retention_days": cfg.audit_retention_days,
+            "chain_verification": audit_store.verify_chain(),
+            "summary": audit_store.summary_counts(events),
+            "events": events,
+        }
+
+    @app.get("/v1/personal/audit-logs/export")
+    def personal_audit_logs_export(
+        format: str = Query(default="bundle"),
+        days: int = Query(default=7, ge=1, le=7),
+        authorization: str = Header(default=""),
+        tgwp_session: str = Cookie(default=""),
+    ) -> Response:
+        _require_auth(authorization, tgwp_session)
+        fmt = (format or "bundle").strip().lower()
+        if fmt not in ("jsonl", "csv", "bundle"):
+            raise HTTPException(status_code=400, detail="Unsupported format. Use jsonl, csv, or bundle.")
+        events = audit_store.query_events(days=days, limit=1000)
+        if fmt == "jsonl":
+            return Response(
+                content=audit_store.export_jsonl(events),
+                media_type="application/x-ndjson",
+                headers={"Content-Disposition": 'attachment; filename="tgwp-audit-7d.jsonl"'},
+            )
+        if fmt == "csv":
+            return Response(
+                content=audit_store.export_csv(events),
+                media_type="text/csv; charset=utf-8",
+                headers={"Content-Disposition": 'attachment; filename="tgwp-audit-7d.csv"'},
+            )
+        pv = verify_policy_bundle(cfg.policy_dir)
+        bundle = audit_store.build_auditor_bundle(events, pv)
+        import json as _json
+
+        return Response(
+            content=_json.dumps(bundle, indent=2, ensure_ascii=False),
+            media_type="application/json",
+            headers={"Content-Disposition": 'attachment; filename="tgwp-auditor-bundle-7d.json"'},
+        )
 
     @app.get("/v1/personal/policies/readable")
     def readable_policies(
@@ -493,14 +720,107 @@ def create_personal_app(
     ) -> Dict[str, Any]:
         auth_header = _require_auth(authorization, tgwp_session)
         try:
-            return local_crawler.crawl_path(
+            res = local_crawler.crawl_path(
                 target_path=req.path,
                 authorization_header=auth_header,
                 strategy=req.strategy,
                 recursive=req.recursive,
                 force_reindex=req.force_reindex,
             )
+            for item in res.get("results") or []:
+                if not isinstance(item, dict) or item.get("status") != "indexed":
+                    continue
+                q_cnt = int(item.get("chunks_quarantined") or 0)
+                p_cnt = int(item.get("pii_redacted_count") or 0)
+                if q_cnt <= 0 and p_cnt <= 0:
+                    continue
+                doc_title = str(item.get("title") or Path(str(item.get("source_uri") or "")).name or "local_file")
+                q_details = item.get("quarantined_details") or []
+                matched: list[Dict[str, Any]] = []
+                reason_counts: Dict[str, int] = {}
+                q_items: list[Dict[str, Any]] = []
+                first_snippet = ""
+                for qd in q_details:
+                    if not isinstance(qd, dict):
+                        continue
+                    q_reasons = [str(r) for r in (qd.get("reasons") or []) if r]
+                    for qr in q_reasons:
+                        reason_counts[qr] = reason_counts.get(qr, 0) + 1
+                    snip = str(qd.get("masked_excerpt") or "").strip()
+                    if snip and not first_snippet:
+                        first_snippet = snip
+                    q_items.append(
+                        {
+                            "file": doc_title,
+                            "chunk_index": int(qd.get("chunk_index", 0) or 0),
+                            "section_path": str(qd.get("section_path") or ""),
+                            "reasons": q_reasons or ["INGESTION_POLICY"],
+                            "masked_excerpt": snip,
+                        }
+                    )
+                if q_cnt > 0:
+                    if reason_counts:
+                        for qr, cnt in reason_counts.items():
+                            r_id, r_cat, r_stat = classify_quarantine_reason(qr)
+                            matched.append(
+                                {
+                                    "rule_id": r_id,
+                                    "category": r_cat,
+                                    "statute": r_stat,
+                                    "action": "QUARANTINE",
+                                    "count": cnt,
+                                }
+                            )
+                    else:
+                        matched.append(
+                            {
+                                "rule_id": "KB_CHUNK_QUARANTINE",
+                                "category": "INGESTION_SAFETY",
+                                "statute": "SECURITY_GUARDRAIL",
+                                "action": "QUARANTINE",
+                                "count": q_cnt,
+                            }
+                        )
+                if p_cnt > 0:
+                    matched.append(
+                        {
+                            "rule_id": "KB_PII_REDACTION",
+                            "category": "PDPA_PII",
+                            "statute": "PDPA_2562",
+                            "action": "MASK",
+                            "count": p_cnt,
+                        }
+                    )
+                excerpt = (
+                    f'{doc_title}: "{first_snippet}"'
+                    if first_snippet
+                    else f"{doc_title}: {q_cnt} quarantined, {p_cnt} PII redacted"
+                )
+                audit_store.record_event(
+                    action="QUARANTINE" if q_cnt > 0 else "MASK",
+                    severity="HIGH" if q_cnt > 0 else "MEDIUM",
+                    http_status=200,
+                    endpoint="/v1/kb/crawl/path",
+                    provider="Local Path Crawler",
+                    matched_rules=matched,
+                    policy_context=_policy_ctx(),
+                    input_sha256=_sha256_text(str(item.get("source_uri") or req.path)),
+                    masked_excerpt=excerpt,
+                    pii_redacted_count=p_cnt,
+                    chunks_quarantined=q_cnt,
+                    quarantine_items=q_items or None,
+                    auth_method=_auth_method(authorization),
+                )
+            return res
         except PermissionError as exc:
+            _record_block_from_exc(
+                endpoint="/v1/kb/crawl/path",
+                raw_input=req.path,
+                model="",
+                status_code=403,
+                detail="CRAWL_PATH_DENIED",
+                auth_header=authorization,
+            )
             raise HTTPException(status_code=403, detail=str(exc))
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc))
@@ -516,7 +836,7 @@ def create_personal_app(
     ) -> Dict[str, Any]:
         auth_header = _require_auth(authorization, tgwp_session)
         try:
-            return web_crawler.crawl_url(
+            res = web_crawler.crawl_url(
                 start_url=req.url,
                 authorization_header=auth_header,
                 max_depth=req.max_depth,
@@ -526,7 +846,100 @@ def create_personal_app(
                 strategy=req.strategy,
                 force_reindex=req.force_reindex,
             )
+            for item in res.get("results") or []:
+                if not isinstance(item, dict) or item.get("status") != "indexed":
+                    continue
+                q_cnt = int(item.get("chunks_quarantined") or 0)
+                p_cnt = int(item.get("pii_redacted_count") or 0)
+                if q_cnt <= 0 and p_cnt <= 0:
+                    continue
+                doc_title = str(item.get("title") or item.get("source_uri") or "web_page")
+                q_details = item.get("quarantined_details") or []
+                matched_u: list[Dict[str, Any]] = []
+                reason_counts_u: Dict[str, int] = {}
+                q_items_u: list[Dict[str, Any]] = []
+                first_snippet_u = ""
+                for qd in q_details:
+                    if not isinstance(qd, dict):
+                        continue
+                    q_reasons = [str(r) for r in (qd.get("reasons") or []) if r]
+                    for qr in q_reasons:
+                        reason_counts_u[qr] = reason_counts_u.get(qr, 0) + 1
+                    snip = str(qd.get("masked_excerpt") or "").strip()
+                    if snip and not first_snippet_u:
+                        first_snippet_u = snip
+                    q_items_u.append(
+                        {
+                            "file": doc_title,
+                            "chunk_index": int(qd.get("chunk_index", 0) or 0),
+                            "section_path": str(qd.get("section_path") or ""),
+                            "reasons": q_reasons or ["INGESTION_POLICY"],
+                            "masked_excerpt": snip,
+                        }
+                    )
+                if q_cnt > 0:
+                    if reason_counts_u:
+                        for qr, cnt in reason_counts_u.items():
+                            r_id, r_cat, r_stat = classify_quarantine_reason(qr)
+                            matched_u.append(
+                                {
+                                    "rule_id": r_id,
+                                    "category": r_cat,
+                                    "statute": r_stat,
+                                    "action": "QUARANTINE",
+                                    "count": cnt,
+                                }
+                            )
+                    else:
+                        matched_u.append(
+                            {
+                                "rule_id": "WEB_CHUNK_QUARANTINE",
+                                "category": "INGESTION_SAFETY",
+                                "statute": "SECURITY_GUARDRAIL",
+                                "action": "QUARANTINE",
+                                "count": q_cnt,
+                            }
+                        )
+                if p_cnt > 0:
+                    matched_u.append(
+                        {
+                            "rule_id": "WEB_PII_REDACTION",
+                            "category": "PDPA_PII",
+                            "statute": "PDPA_2562",
+                            "action": "MASK",
+                            "count": p_cnt,
+                        }
+                    )
+                excerpt_u = (
+                    f'{doc_title}: "{first_snippet_u}"'
+                    if first_snippet_u
+                    else f"{doc_title}: {q_cnt} quarantined, {p_cnt} PII redacted"
+                )
+                audit_store.record_event(
+                    action="QUARANTINE" if q_cnt > 0 else "MASK",
+                    severity="HIGH" if q_cnt > 0 else "MEDIUM",
+                    http_status=200,
+                    endpoint="/v1/kb/crawl/url",
+                    provider="Web URL Crawler",
+                    matched_rules=matched_u,
+                    policy_context=_policy_ctx(),
+                    input_sha256=_sha256_text(str(item.get("source_uri") or req.url)),
+                    masked_excerpt=excerpt_u,
+                    pii_redacted_count=p_cnt,
+                    chunks_quarantined=q_cnt,
+                    quarantine_items=q_items_u or None,
+                    auth_method=_auth_method(authorization),
+                )
+            return res
         except SSRFBlockedError as exc:
+            _record_block_from_exc(
+                endpoint="/v1/kb/crawl/url",
+                raw_input=req.url,
+                model="",
+                status_code=403,
+                detail="SSRF_BLOCKED",
+                auth_header=authorization,
+            )
             raise HTTPException(status_code=403, detail=str(exc))
         except (ValueError, GatewayPipelineError) as exc:
             code = exc.status_code if isinstance(exc, GatewayPipelineError) else 400
@@ -550,7 +963,7 @@ def create_personal_app(
     ) -> Dict[str, Any]:
         _require_auth(authorization, tgwp_session)
         try:
-            return prepare_safe_web_prompt(
+            res = prepare_safe_web_prompt(
                 prompt=req.prompt,
                 kb_store=kb_store,
                 pipeline=pipeline,
@@ -559,6 +972,48 @@ def create_personal_app(
                 top_k=req.top_k,
                 target_app=req.target_app,
             )
+            pii_cnt = int(res.get("pii_masked_count") or 0)
+            if res.get("blocked") or pii_cnt > 0:
+                matched_c: list[Dict[str, Any]] = []
+                for reason in res.get("block_reasons") or []:
+                    matched_c.append(
+                        {
+                            "rule_id": str(reason)[:80],
+                            "category": "COMPANION_POLICY",
+                            "statute": "POLICY_V1_0_0",
+                            "action": "BLOCK",
+                            "count": 1,
+                        }
+                    )
+                for pf in res.get("pii_findings") or []:
+                    cat = str(pf.get("category") or "PII")
+                    matched_c.append(
+                        {
+                            "rule_id": cat,
+                            "category": "PDPA_PII",
+                            "statute": "PDPA_2562_SEC_26" if cat in ("THAI_NATIONAL_ID", "PASSPORT_NO") else "PDPA_2562",
+                            "action": "BLOCK" if "block" in str(pf.get("action") or "").lower() else "MASK",
+                            "count": max(1, int(pf.get("count") or 1)),
+                        }
+                    )
+                audit_store.record_event(
+                    action="BLOCK" if res.get("blocked") else "MASK",
+                    severity="HIGH" if res.get("blocked") else "MEDIUM",
+                    http_status=200,
+                    endpoint="/v1/personal/companion/prepare",
+                    provider=f"Safe Companion ({req.target_app})",
+                    matched_rules=matched_c,
+                    policy_context=_policy_ctx(),
+                    input_sha256=_sha256_text(req.prompt),
+                    masked_excerpt=(
+                        f"Companion blocked: {', '.join(str(x)[:50] for x in (res.get('block_reasons') or [])[:3])}"
+                        if res.get("blocked")
+                        else str(res.get("safe_prompt") or "")
+                    ),
+                    pii_redacted_count=pii_cnt,
+                    auth_method=_auth_method(authorization),
+                )
+            return res
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
@@ -569,7 +1024,48 @@ def create_personal_app(
         tgwp_session: str = Cookie(default=""),
     ) -> Dict[str, Any]:
         _require_auth(authorization, tgwp_session)
-        return verify_web_response(response_text=req.response_text, pipeline=pipeline)
+        res = verify_web_response(response_text=req.response_text, pipeline=pipeline)
+        pii_findings = res.get("pii_findings") or []
+        warnings = res.get("policy_warnings") or []
+        if warnings or pii_findings:
+            matched_v: list[Dict[str, Any]] = []
+            for w in warnings:
+                matched_v.append(
+                    {
+                        "rule_id": str(w)[:80],
+                        "category": "COMPANION_VERIFY",
+                        "statute": "POLICY_V1_0_0",
+                        "action": "BLOCK",
+                        "count": 1,
+                    }
+                )
+            pii_cnt = 0
+            for pf in pii_findings:
+                cnt = max(1, int(pf.get("count") or 1))
+                pii_cnt += cnt
+                matched_v.append(
+                    {
+                        "rule_id": str(pf.get("category") or "PII"),
+                        "category": "PDPA_PII",
+                        "statute": "PDPA_2562",
+                        "action": "MASK",
+                        "count": cnt,
+                    }
+                )
+            audit_store.record_event(
+                action="BLOCK" if warnings else "MASK",
+                severity="HIGH" if warnings else "MEDIUM",
+                http_status=200,
+                endpoint="/v1/personal/companion/verify",
+                provider="Safe Companion Verify",
+                matched_rules=matched_v,
+                policy_context=_policy_ctx(),
+                input_sha256=_sha256_text(req.response_text),
+                masked_excerpt=str(res.get("sanitized_text") or ""),
+                pii_redacted_count=pii_cnt,
+                auth_method=_auth_method(authorization),
+            )
+        return res
 
     @app.post("/v1/personal/feedback/prepare")
     def feedback_prepare(

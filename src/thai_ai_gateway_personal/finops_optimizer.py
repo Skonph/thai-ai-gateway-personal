@@ -42,6 +42,7 @@ _OPTIMIZER_STAGE_META: List[Dict[str, str]] = [
         "title_en": "ACL-Scoped Semantic Cache",
         "title_th": "แคชความหมายแบบแยกสิทธิ์ (Semantic Cache)",
         "desc_en": "Reuses cached replies for near-identical low-temperature prompts (0 extra tokens & instant reply).",
+        "desc_th": "นำคำตอบที่เคยถามคล้ายกันกลับมาใช้ทันที ประหยัดโทเคนเป็น 0 และตอบไวขึ้น",
     },
     {
         "stage": "Stage 2",
@@ -49,6 +50,7 @@ _OPTIMIZER_STAGE_META: List[Dict[str, str]] = [
         "title_en": "Lossless JSON Minification",
         "title_th": "บีบอัด JSON แบบไม่เสียข้อมูล",
         "desc_en": "Removes redundant spaces/newlines inside embedded JSON payloads losslessly.",
+        "desc_th": "ตัดช่องว่างและการขึ้นบรรทัดใหม่ที่เกินจำเป็นใน JSON โดยข้อมูลครบถ้วน 100%",
     },
     {
         "stage": "Stage 2b",
@@ -56,6 +58,7 @@ _OPTIMIZER_STAGE_META: List[Dict[str, str]] = [
         "title_en": "Whitespace Compaction",
         "title_th": "ย่อช่องว่างและบรรทัดซ้ำ",
         "desc_en": "Collapses excessive blank lines and trailing spaces while preserving meaning.",
+        "desc_th": "ยุบบรรทัดว่างและช่องว่างส่วนเกินโดยไม่ทำให้ความหมายของข้อความเปลี่ยน",
     },
     {
         "stage": "Stage 3",
@@ -63,6 +66,7 @@ _OPTIMIZER_STAGE_META: List[Dict[str, str]] = [
         "title_en": "RAG Chunk Deduplication",
         "title_th": "ตัดท่อนเอกสาร RAG ที่ซ้ำกัน",
         "desc_en": "Removes overlapping or near-duplicate RAG excerpts before sending to the LLM.",
+        "desc_th": "ตัดข้อความจากคลังความรู้ที่ซ้ำหรือทับซ้อนกันก่อนส่งให้โมเดล AI",
     },
     {
         "stage": "Stage 4",
@@ -70,6 +74,7 @@ _OPTIMIZER_STAGE_META: List[Dict[str, str]] = [
         "title_en": "Sliding-Window History Compression",
         "title_th": "บีบอัดประวัติแชทเก่า",
         "desc_en": "Keeps recent turns verbatim while summarizing stale older turns.",
+        "desc_th": "เก็บข้อความล่าสุดไว้ครบถ้วน และย่อบทสนทนาเก่าเพื่อลดจำนวนโทเคน",
     },
     {
         "stage": "Stage 5",
@@ -77,6 +82,7 @@ _OPTIMIZER_STAGE_META: List[Dict[str, str]] = [
         "title_en": "Complexity-Aware Model Routing",
         "title_th": "เลือกโมเดลตามความซับซ้อนของคำถาม",
         "desc_en": "Routes simple queries to lower-cost fast models automatically.",
+        "desc_th": "ส่งคำถามทั่วไปไปยังโมเดลที่เร็วและประหยัดค่าใช้จ่ายโดยอัตโนมัติ",
     },
 ]
 
@@ -84,37 +90,51 @@ _INPUT_QUALITY_META: List[Dict[str, str]] = [
     {
         "key": "enabled",
         "title_en": "Enable Bilingual Input Quality Engine",
+        "title_th": "เปิดใช้งานตัวปรับปรุงคุณภาพข้อความไทย/อังกฤษ",
         "desc_en": "Master toggle for cleaning Thai + English inputs strictly after PDPA/security screening.",
+        "desc_th": "สวิตช์หลักสำหรับจัดระเบียบข้อความไทย/อังกฤษ โดยทำงานหลังการตรวจคัดกรอง PDPA เสมอ",
     },
     {
         "key": "strip_html",
         "title_en": "Strip HTML / Script Tags",
+        "title_th": "ลบแท็ก HTML / Script ส่วนเกิน",
         "desc_en": "Removes stray HTML markup and invisible script noise pasted from web pages.",
+        "desc_th": "ล้างโค้ด HTML และสคริปต์ที่ไม่จำเป็นเมื่อคัดลอกข้อความมาจากหน้าเว็บ",
     },
     {
         "key": "normalize_thai_typography",
         "title_en": "Thai Typography Normalization (เเ → แ)",
+        "title_th": "แก้ตัวอักษรภาษาไทยพิมพ์ซ้ำ (เเ → แ)",
         "desc_en": "Fixes double Sara E (เเ→แ), duplicate tone marks, and preserves Sara Am (U+0E33).",
+        "desc_th": "แก้สระเอสองตัว (เเ→แ) วรรณยุกต์ซ้อน และคงรูปสระอำ (U+0E33) ให้ถูกต้อง",
     },
     {
         "key": "repair_pdf_linebreaks",
         "title_en": "Repair PDF Line-Wrap Breaks",
+        "title_th": "ต่อบรรทัดที่ขาดจากการคัดลอก PDF",
         "desc_en": "Rejoins mid-sentence line breaks copied from PDF documents.",
+        "desc_th": "เชื่อมประโยคที่ถูกตัดขึ้นบรรทัดใหม่ผิดตำแหน่งเมื่อนำมาจากไฟล์ PDF",
     },
     {
         "key": "collapse_repeated_noise",
         "title_en": "Collapse Repeated Noise (Preserves * PII Masks)",
+        "title_th": "ลดเครื่องหมายซ้ำ (คงเครื่องหมาย * ปิดบัง PII)",
         "desc_en": "Reduces spammy repeated punctuation while keeping `*` redaction masks intact.",
+        "desc_th": "ลดเครื่องหมายวรรคตอนที่พิมพ์ซ้ำจำนวนมาก โดยรักษาเครื่องหมาย * ของระบบปิดบัง PII ไว้",
     },
     {
         "key": "normalize_thai_digits",
         "title_en": "Convert Thai Digits (๐-๙ → 0-9)",
+        "title_th": "แปลงเลขไทยเป็นเลขอารบิก (๐-๙ → 0-9)",
         "desc_en": "Optional conversion of Thai numerals to Arabic numerals.",
+        "desc_th": "ตัวเลือกเสริมสำหรับแปลงตัวเลขไทยเป็นเลขอารบิกก่อนส่งประมวลผล",
     },
     {
         "key": "clean_rag_chunks",
         "title_en": "Clean Retrieved RAG Chunks",
+        "title_th": "ทำความสะอาดข้อความจากคลังความรู้ (RAG)",
         "desc_en": "Applies the same Thai/EN hygiene rules to Local KB excerpts before prompt assembly.",
+        "desc_th": "ใช้กฎปรับปรุงคุณภาพภาษาไทย/อังกฤษชุดเดียวกันกับข้อความที่ดึงจากคลังความรู้ส่วนตัว",
     },
 ]
 
