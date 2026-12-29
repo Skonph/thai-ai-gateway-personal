@@ -1,6 +1,6 @@
 # Thai AI Gateway — Personal Edition
 
-A simplified, sovereign Thai AI workstation for **individual PC users** — built as a lightweight wrapper over the audited enterprise engine **`Skonph/thai-ai-gateway` (`v1.5.4`)** and **`policy-v1.0.0`**.
+A simplified, sovereign Thai AI workstation for **individual PC users** — built as a lightweight wrapper over the audited enterprise engine **`Skonph/thai-ai-gateway` (`v1.5.5`)** and **`policy-v1.0.0`**.
 
 - **Full Bilingual Control Center (ไทย / English):** Click **`🌐 EN · เปลี่ยนเป็นไทย`** to switch the entire `/personal` UI immediately with browser memory persistence.
 - **Readable `policy-v1.0.0` Transparency (TH/EN):** Plain-language cards explaining every active PDPA, Thai CCA B.E. 2560, Frontier Safety (`cbrn_bio`, `crypto_pqc_hndl`), and Crawler guardrail — with SHA-256 verification and live local trigger counts.
