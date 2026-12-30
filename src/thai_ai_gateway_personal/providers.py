@@ -105,6 +105,8 @@ class PersonalHybridInvoker:
             "max_tokens": max_tokens,
             "stream": False,
         }
+        if self.settings.strict_stateless_egress and provider_label != "Local Ollama":
+            payload["store"] = False
         if extra_payload:
             payload.update(extra_payload)
         data = self.http_post_fn(endpoint_url, payload, headers, self.timeout)
@@ -174,7 +176,12 @@ class PersonalHybridInvoker:
     ) -> ProviderResult:
         target = self._resolve_target(model)
         # Honor Thailand PDPA residency pin (tier1) — never egress to global cloud endpoints
-        if (tier or "").lower() == "tier1" and target in ("openrouter", "openai", "true_ai_hub", "tencent_tokenhub"):
+        # unless headless VPS explicitly opts into redacted-only cloud routing.
+        if (
+            (tier or "").lower() == "tier1"
+            and target in ("openrouter", "openai", "true_ai_hub", "tencent_tokenhub")
+            and not self.settings.allow_tier1_redacted_cloud
+        ):
             target = "ollama"
         s = self.settings
 
@@ -192,6 +199,8 @@ class PersonalHybridInvoker:
                     system_prompt=system_prompt,
                 )
             except (urllib.error.URLError, TimeoutError, OSError, ValueError, RuntimeError):
+                if self.settings.disable_simulation_fallback:
+                    raise RuntimeError("Local Ollama unreachable and simulation fallback is disabled.")
                 return _simulate_answer(
                     messages,
                     system_prompt,
@@ -204,6 +213,10 @@ class PersonalHybridInvoker:
         if target == "tencent_tokenhub":
             target_model = self._strip_alias_prefix(model, "tokenhub/", s.tencent_tokenhub_model_id)
             if not s.tencent_tokenhub_api_key:
+                if self.settings.disable_simulation_fallback:
+                    raise RuntimeError(
+                        "TENCENT_TOKENHUB_API_KEY not configured and simulation fallback is disabled."
+                    )
                 return _simulate_answer(
                     messages,
                     system_prompt,

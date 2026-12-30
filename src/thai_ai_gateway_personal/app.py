@@ -19,7 +19,7 @@ from thai_ai_gateway.api.gateway_routes import ChatCompletionsRequest, RagChunkI
 from thai_ai_gateway.pipeline import GatewayPipeline, GatewayPipelineError
 from thai_ai_gateway.security.threat_pack_engine import ThreatPackRegistry
 
-from . import __core_gateway_pin__, __version__
+from . import __core_gateway_version__, __version__
 from .audit_log import RegulatoryAuditStore, classify_quarantine_reason
 from .companion import prepare_safe_web_prompt, verify_web_response
 from .config import PersonalSettings
@@ -240,7 +240,7 @@ def create_personal_app(
         version=__version__,
         description=(
             "Personal PC sovereign AI gateway wrapping thai-ai-gateway "
-            f"v{__core_gateway_pin__} + policy-v1.0.0 with readable policies, "
+            f"v{__core_gateway_version__} + policy-v1.0.0 with readable policies, "
             "governed local path & web URL crawlers, Open WebUI, hybrid local/cloud LLMs, "
             "True AI Hub Safe Companion, and zero-PII developer feedback."
         ),
@@ -611,7 +611,7 @@ def create_personal_app(
             "status": "ok",
             "edition": "personal",
             "personal_version": __version__,
-            "core_gateway_version": __core_gateway_pin__,
+            "core_gateway_version": __core_gateway_version__,
             "llm_mode": cfg.llm_mode,
             "openwebui_url": cfg.openwebui_url,
             "policy_bundle": pv,

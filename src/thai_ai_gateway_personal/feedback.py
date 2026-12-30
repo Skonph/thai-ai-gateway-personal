@@ -13,7 +13,7 @@ from typing import Any, Dict, Optional
 
 from thai_ai_gateway.security.pii_engine import scan_and_protect_pii
 
-from . import __core_gateway_pin__, __version__
+from . import __core_gateway_version__, __version__
 from .config import PersonalSettings
 
 CATEGORY_META: Dict[str, Dict[str, str]] = {
@@ -69,7 +69,7 @@ def prepare_feedback_submission(
     if include_diagnostics:
         diagnostics = {
             "personal_version": __version__,
-            "core_gateway_version": __core_gateway_pin__,
+            "core_gateway_version": __core_gateway_version__,
             "policy_bundle_version": str(policy_verification.get("bundle_version", "policy-v1.0.0")),
             "policy_checksum_valid": bool(policy_verification.get("verified", False)),
             "llm_mode": settings.llm_mode,

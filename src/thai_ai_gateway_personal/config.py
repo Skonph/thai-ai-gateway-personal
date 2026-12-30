@@ -69,6 +69,10 @@ class PersonalSettings:
     audit_retention_days: int = 7
     personal_host: str = "127.0.0.1"
     personal_port: int = 8000
+    # Headless VPS & strict stateless egress controls (default False preserves MacBook behavior)
+    allow_tier1_redacted_cloud: bool = False
+    disable_simulation_fallback: bool = False
+    strict_stateless_egress: bool = False
 
     def __post_init__(self) -> None:
         self.data_dir = Path(self.data_dir).expanduser().resolve()
@@ -169,4 +173,7 @@ class PersonalSettings:
             audit_retention_days=parsed_ret,
             personal_host=os.getenv("PERSONAL_HOST", "127.0.0.1").strip(),
             personal_port=int(os.getenv("PERSONAL_PORT", "8000")),
+            allow_tier1_redacted_cloud=_parse_bool(os.getenv("PERSONAL_ALLOW_TIER1_REDACTED_CLOUD"), False),
+            disable_simulation_fallback=_parse_bool(os.getenv("PERSONAL_DISABLE_SIMULATION_FALLBACK"), False),
+            strict_stateless_egress=_parse_bool(os.getenv("GATEWAY_STRICT_STATELESS_EGRESS"), False),
         )
