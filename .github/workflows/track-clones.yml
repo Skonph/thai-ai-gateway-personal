@@ -31,14 +31,14 @@ jobs:
 
       - name: Checkout main (read scripts)
         if: steps.check_pat.outputs.configured == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: main
           path: main
 
       - name: Set up Python 3.12
         if: steps.check_pat.outputs.configured == 'true'
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
