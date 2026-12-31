@@ -1,0 +1,87 @@
+name: Track Unique Cloners
+
+on:
+  schedule:
+    # Daily at 02:00 UTC (09:00 ICT)
+    - cron: "0 2 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  update-clones:
+    name: Accumulate Unique Cloners -> traffic-stats Branch
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check TRAFFIC_PAT secret configuration
+        id: check_pat
+        env:
+          HAS_PAT: ${{ secrets.TRAFFIC_PAT != '' }}
+        shell: bash
+        run: |
+          if [ "${HAS_PAT}" != "true" ]; then
+            echo "TRAFFIC_PAT secret is not configured yet."
+            echo "Setup: Settings -> Secrets and variables -> Actions -> New repository secret 'TRAFFIC_PAT'"
+            echo "Use a Fine-Grained PAT scoped ONLY to this repo with Administration: Read-only."
+            echo "configured=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          echo "configured=true" >> "${GITHUB_OUTPUT}"
+
+      - name: Checkout main (read scripts)
+        if: steps.check_pat.outputs.configured == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: main
+
+      - name: Set up Python 3.12
+        if: steps.check_pat.outputs.configured == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Prepare orphan traffic-stats branch working tree
+        if: steps.check_pat.outputs.configured == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git -C main ls-remote --exit-code --heads origin traffic-stats >/dev/null 2>&1; then
+            git clone --branch traffic-stats --single-branch --depth 1 \
+              "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" \
+              stats
+          else
+            mkdir -p stats
+            git -C stats init -b traffic-stats
+            git -C stats remote add origin \
+              "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          fi
+
+      - name: Fetch GitHub Traffic API clones & update badge JSON
+        if: steps.check_pat.outputs.configured == 'true'
+        env:
+          TRAFFIC_PAT: ${{ secrets.TRAFFIC_PAT }}
+        run: |
+          python3 main/scripts/update_clone_stats.py \
+            --repo "${{ github.repository }}" \
+            --history-file stats/clones-history.json \
+            --badge-file stats/clones-badge.json \
+            --label "Personal Edition Cloners" \
+            --color "059669"
+
+      - name: Commit and push updated stats to traffic-stats branch
+        if: steps.check_pat.outputs.configured == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd stats
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add clones-history.json clones-badge.json
+          if git diff --cached --quiet; then
+            echo "No clone count changes to commit."
+            exit 0
+          fi
+          git commit -m "chore(traffic): update cumulative unique cloners badge"
+          git push origin HEAD:traffic-stats
