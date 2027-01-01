@@ -501,6 +501,13 @@ async function downloadAuditExport(fmt) {
 }
 
 function renderFinopsData(data) {
+  const updEl = document.getElementById("finopsUpdatedAt");
+  if (updEl) {
+    const nowIct = new Date().toLocaleString("en-GB", { timeZone: "Asia/Bangkok", hour12: false });
+    updEl.textContent = currentLang === "th"
+      ? `อัปเดตล่าสุด: ${nowIct} (ICT) · รวม Antigravity Hook (Local Guard) และ Open WebUI`
+      : `Last updated: ${nowIct} (ICT) · Includes Antigravity Hook (Local Guard) & Open WebUI`;
+  }
   const er = data.exchange_rate || { thb_per_usd: 34.5, default_thb_per_usd: 34.5, is_custom: false };
   const cb = data.chargeback || {};
   const rateMeta = document.getElementById("exchangeRateMeta");
@@ -584,13 +591,46 @@ function renderFinopsData(data) {
 }
 
 async function loadFinops(silent) {
-  const res = await fetch("/v1/personal/finops/summary", { credentials: "same-origin" });
-  if (!res.ok) return;
-  const data = await res.json();
-  renderFinopsData(data);
-  if (!silent) {
-    const el = document.getElementById("rateStatus");
-    if (el) el.textContent = "";
+  const btn = document.getElementById("refreshFinopsBtn");
+  const updEl = document.getElementById("finopsUpdatedAt");
+  const statusEl = document.getElementById("rateStatus");
+  if (!silent && btn) btn.disabled = true;
+  try {
+    const res = await fetch("/v1/personal/finops/summary", {
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+    if (res.status === 401) {
+      window.location.reload();
+      return;
+    }
+    if (!res.ok) {
+      if (updEl) {
+        updEl.textContent = currentLang === "th"
+          ? `ไม่สามารถโหลดข้อมูล FinOps ได้ (HTTP ${res.status})`
+          : `Failed to load FinOps summary (HTTP ${res.status})`;
+      }
+      return;
+    }
+    const data = await res.json();
+    renderFinopsData(data);
+    if (!silent && statusEl) {
+      statusEl.className = "toast ok";
+      statusEl.textContent = currentLang === "th" ? "อัปเดตข้อมูลแล้ว" : "Refreshed";
+      setTimeout(() => {
+        if (statusEl.textContent === "Refreshed" || statusEl.textContent === "อัปเดตข้อมูลแล้ว") {
+          statusEl.textContent = "";
+        }
+      }, 2000);
+    }
+  } catch (err) {
+    if (updEl) {
+      updEl.textContent = currentLang === "th"
+        ? `เกิดข้อผิดพลาดในการเชื่อมต่อ: ${err.message}`
+        : `Connection error: ${err.message}`;
+    }
+  } finally {
+    if (!silent && btn) btn.disabled = false;
   }
 }
 
@@ -897,6 +937,8 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("prepareCompanionBtn").addEventListener("click", prepareCompanion);
   document.getElementById("prepareFeedbackBtn").addEventListener("click", prepareFeedback);
   document.getElementById("refreshAuditBtn").addEventListener("click", loadAuditLogs);
+  const refreshFinopsBtn = document.getElementById("refreshFinopsBtn");
+  if (refreshFinopsBtn) refreshFinopsBtn.addEventListener("click", () => loadFinops(false));
   document.getElementById("auditActionFilter").addEventListener("change", loadAuditLogs);
   document.getElementById("auditRuleFilter").addEventListener("keydown", (ev) => {
     if (ev.key === "Enter") {

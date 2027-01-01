@@ -19,5 +19,37 @@ export ANTHROPIC_BASE_URL="http://127.0.0.1:8000"
 export ANTHROPIC_API_KEY="$(cat ./data/personal_key.txt)"
 ```
 
-### Antigravity / Coding Agents
-Ask your agent to call `http://127.0.0.1:8000/v1/chat/completions` for sensitive Thai documents so PII is masked and `policy-v1.0.0` is enforced locally before reaching any cloud model.
+### Antigravity (Native PreInvocation & PreToolUse Lifecycle Hooks)
+Antigravity's built-in Gemini backend does not use `OPENAI_BASE_URL`. Instead, wire the bundled zero-dependency hook bridge (`install-pack/hooks/antigravity_guard.py`) into `~/.gemini/config/hooks.json` so every prompt is PDPA/`policy-v1.0.0`-screened **before** leaving your Mac and counted on `/personal#finops` + `#audit`:
+
+```json
+{
+  "thai-ai-gateway-guard": {
+    "enabled": true,
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 /path/to/thai-ai-gateway-personal/install-pack/hooks/antigravity_guard.py",
+        "timeout": 8
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /path/to/thai-ai-gateway-personal/install-pack/hooks/antigravity_guard.py",
+            "timeout": 8
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+- **Strict PDPA (`PreInvocation`):** Blocks turns containing raw PII and prints the safe masked prompt ready to copy & send.
+- **Tool Guard (`PreToolUse`):** Denies commands attempting to exfiltrate `.env`, `personal_key.txt`, SSH/AWS keys, or private keys.
+- **Offline UX:** Fails open with a 1-line warning banner if Docker (`127.0.0.1:8000`) is stopped.
+- For local RAG / offline Qwen tasks, continue routing explicitly to `http://127.0.0.1:8000/v1/chat/completions`.

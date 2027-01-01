@@ -192,7 +192,7 @@ def _classify_billing_type(provider: str) -> str:
         return "cache_hit"
     if "(offline/demo)" in low or "(set " in low or "personal local demo" in low:
         return "simulated_demo"
-    if "local ollama" in low:
+    if "local ollama" in low or "antigravity hook" in low or "local guard" in low:
         return "local_free"
     return "cloud_billed"
 

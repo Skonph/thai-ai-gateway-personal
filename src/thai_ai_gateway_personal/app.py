@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import urllib.parse
 from pathlib import Path
@@ -16,7 +18,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from thai_ai_gateway.api import create_admin_router, create_gateway_router
 from thai_ai_gateway.api.gateway_routes import ChatCompletionsRequest, RagChunkIn
+from thai_ai_gateway.optimizer.token_optimizer import estimate_tokens
 from thai_ai_gateway.pipeline import GatewayPipeline, GatewayPipelineError
+from thai_ai_gateway.security.entity_aliasing import apply_entity_aliases
+from thai_ai_gateway.security.injection_guard import check_injection_and_blacklist
+from thai_ai_gateway.security.pii_engine import scan_and_protect_pii
+from thai_ai_gateway.security.thai_compliance import screen_thai_compliance
 from thai_ai_gateway.security.threat_pack_engine import ThreatPackRegistry
 
 from . import __core_gateway_version__, __version__
@@ -92,6 +99,32 @@ class CompanionPrepareRequest(BaseModel):
 class CompanionVerifyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     response_text: str = Field(..., min_length=1, max_length=50_000)
+
+
+class HookScreenRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(..., max_length=200_000)
+    model_name: str = Field(default="antigravity", max_length=128)
+    conversation_id: str = Field(default="", max_length=128)
+    strict_pii: bool = True
+
+
+class HookToolGuardRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tool_name: str = Field(..., min_length=1, max_length=128)
+    args_text: str = Field(default="", max_length=100_000)
+    conversation_id: str = Field(default="", max_length=128)
+
+
+_EXFIL_SINK_RE = re.compile(
+    r"\b(?:curl|wget|nc|ncat|netcat|scp|rsync|httpie)\b|\b(?:python3?|py)\s+-c\b|\bnode\s+-e\b|/dev/tcp/",
+    re.IGNORECASE,
+)
+_SENSITIVE_TARGET_RE = re.compile(
+    r"(?:^|[\s\"'/@=:])\.env(?:\.[A-Za-z0-9_-]+)?\b|personal_key\.txt|\.ssh/|id_(?:rsa|ed25519|ecdsa|dsa)\b|"
+    r"\.aws/credentials|\.kube/config|\.netrc\b|PRIVATE\s+KEY",
+    re.IGNORECASE,
+)
 
 
 class FeedbackPrepareRequest(BaseModel):
@@ -462,7 +495,11 @@ def create_personal_app(
 
     @app.get("/static/personal.js", include_in_schema=False)
     def personal_js() -> FileResponse:
-        return FileResponse(STATIC_DIR / "personal.js", media_type="application/javascript")
+        return FileResponse(
+            STATIC_DIR / "personal.js",
+            media_type="application/javascript",
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.get("/v1/models")
     def personal_list_models(
@@ -1142,6 +1179,249 @@ def create_personal_app(
         prompt_file = Path(__file__).resolve().parents[2] / "AI_INSTALL_PROMPT.md"
         text = prompt_file.read_text(encoding="utf-8") if prompt_file.exists() else ""
         return JSONResponse({"filename": "AI_INSTALL_PROMPT.md", "content": text})
+
+    @app.post("/v1/personal/hook/screen")
+    def personal_hook_screen(
+        req: HookScreenRequest,
+        authorization: str = Header(default=""),
+        tgwp_session: str = Cookie(default=""),
+    ) -> Dict[str, Any]:
+        """Pre-egress screening hook for native Antigravity turns (Option A: Strict PDPA)."""
+        _require_auth(authorization, tgwp_session)
+        raw_text = req.text or ""
+        pii_pol = pipeline.store.get_policy("pii_policy")
+        custom_pii = pipeline.store.list_custom_pii_rules()
+        comp_pol = pipeline.store.get_policy("compliance_policy")
+        custom_bl = pipeline.store.list_custom_blacklist_rules()
+        tp_pol = pipeline.store.get_policy("threat_packs_policy")
+
+        pii_res = scan_and_protect_pii(raw_text, pii_pol, custom_rules=custom_pii)
+        active_aliases = pipeline.store.list_entity_aliases(
+            ou_id="ou-personal", enabled_only=True, include_global=True
+        )
+        alias_res = apply_entity_aliases(pii_res.transformed_text, active_aliases) if active_aliases else None
+        masked_text = alias_res.transformed_text if alias_res is not None else pii_res.transformed_text
+        aliases_applied_count = alias_res.applied_count if alias_res is not None else 0
+
+        inj_res = check_injection_and_blacklist(raw_text, comp_pol, custom_blacklist=custom_bl)
+        law_res = screen_thai_compliance(raw_text, comp_pol)
+        tp_res = pipeline.threat_packs.screen(raw_text, tp_pol)
+
+        statutes: list[str] = []
+        matched_rules: list[dict[str, Any]] = []
+        reasons: list[str] = []
+        pii_findings_out: list[dict[str, Any]] = []
+
+        for f in pii_res.findings:
+            cat = str(f.category or "PII")
+            act = str(f.action or "mask")
+            cnt = int(f.count or 1)
+            pii_findings_out.append({"category": cat, "action": act, "count": cnt})
+            statutes.append("THAI_PDPA_PII_POLICY")
+            matched_rules.append({
+                "rule_id": cat,
+                "category": "pii",
+                "statute": "PDPA_2562",
+                "action": act,
+                "count": cnt,
+            })
+        if aliases_applied_count > 0:
+            matched_rules.append({
+                "rule_id": "ENTITY_ALIAS",
+                "category": "privacy",
+                "statute": "PDPA_2562",
+                "action": "alias",
+                "count": aliases_applied_count,
+            })
+
+        hard_blocked = False
+        if pii_res.blocked:
+            hard_blocked = True
+            reasons.extend(pii_res.block_reasons or ["Blocked PII/secret entity detected"])
+        if inj_res.blocked:
+            hard_blocked = True
+            statutes.append("PROMPT_INJECTION_GUARD")
+            for r in inj_res.matched_rules or [{"rule": "PROMPT_INJECTION", "category": "security", "statute": "SECURITY_GUARDRAIL"}]:
+                rule_id = str(r.get("rule") or r.get("rule_id") or r.get("name") or "PROMPT_INJECTION")
+                st_code = str(r.get("statute") or "SECURITY_GUARDRAIL")
+                reasons.append(f"{rule_id} ({st_code})")
+                matched_rules.append({
+                    "rule_id": rule_id,
+                    "category": str(r.get("category") or "security"),
+                    "statute": st_code,
+                    "action": "block",
+                    "count": 1,
+                })
+        if law_res.blocked:
+            hard_blocked = True
+            statutes.extend(law_res.statutes_triggered)
+            reasons.extend(law_res.details or ["Thai legal compliance violation"])
+            for st_name in law_res.statutes_triggered:
+                matched_rules.append({
+                    "rule_id": str(st_name),
+                    "category": "compliance",
+                    "statute": str(st_name),
+                    "action": "block",
+                    "count": 1,
+                })
+        if tp_res.blocked:
+            hard_blocked = True
+            statutes.extend(tp_res.statutes_triggered)
+            reasons.extend(tp_res.block_reasons or ["Frontier threat rule pack violation"])
+            for h in tp_res.hits:
+                matched_rules.append({
+                    "rule_id": h.rule_id,
+                    "category": h.pack_id,
+                    "statute": h.statute or h.pack_id,
+                    "action": "block",
+                    "count": 1,
+                })
+
+        dedup_statutes = list(dict.fromkeys(statutes))
+        pii_count = sum(int(f.count or 1) for f in pii_res.findings)
+
+        if hard_blocked:
+            decision = "block"
+        elif (pii_count > 0 or aliases_applied_count > 0) and req.strict_pii:
+            decision = "mask_block"
+        else:
+            decision = "allow"
+
+        # Record $0.00 local guard turn so #finops reflects Antigravity protected turns live
+        now_dt = datetime.now(timezone.utc)
+        p_toks = max(1, estimate_tokens(raw_text)) if raw_text.strip() else 0
+        pipeline.store.insert_usage(
+            {
+                "timestamp_utc": now_dt.isoformat(),
+                "date_utc": now_dt.strftime("%Y-%m-%d"),
+                "month_utc": now_dt.strftime("%Y-%m"),
+                "user_id": "personal-owner",
+                "ou_id": "ou-personal",
+                "key_id": "personal-hook",
+                "provider": "Antigravity Hook (Local Guard)",
+                "model": (req.model_name or "antigravity").strip()[:64],
+                "prompt_tokens": p_toks,
+                "completion_tokens": 0,
+                "total_tokens": p_toks,
+                "tokens_saved": 0,
+                "cost_usd": 0.0,
+                "cost_thb": 0.0,
+                "cost_saved_usd": 0.0,
+                "cache_hit": 0,
+            }
+        )
+
+        if decision in ("block", "mask_block"):
+            audit_store.record_event(
+                action="BLOCK" if decision == "block" else "MASK",
+                severity="HIGH" if decision == "block" else "MEDIUM",
+                http_status=200,
+                endpoint="/v1/personal/hook/screen",
+                provider="Antigravity Hook (Local Guard)",
+                model=(req.model_name or "antigravity").strip()[:64],
+                matched_rules=matched_rules,
+                policy_context=_policy_ctx(),
+                input_sha256=_sha256_text(raw_text),
+                masked_excerpt=masked_text[:400],
+                pii_redacted_count=pii_count,
+                auth_method=_auth_method(authorization),
+            )
+
+        base_url = cfg.public_url.rstrip("/")
+        return {
+            "decision": decision,
+            "masked_text": masked_text,
+            "pii_findings": pii_findings_out,
+            "aliases_applied_count": aliases_applied_count,
+            "statutes": dedup_statutes,
+            "reasons": reasons,
+            "policy_url": f"{base_url}/personal#policies",
+            "audit_url": f"{base_url}/personal#audit",
+        }
+
+    @app.post("/v1/personal/hook/tool-guard")
+    def personal_hook_tool_guard(
+        req: HookToolGuardRequest,
+        authorization: str = Header(default=""),
+        tgwp_session: str = Cookie(default=""),
+    ) -> Dict[str, Any]:
+        """PreToolUse command/exfiltration guard for native Antigravity tool calls."""
+        _require_auth(authorization, tgwp_session)
+        blob = f"{req.tool_name}\n{req.args_text}"
+        pii_pol = pipeline.store.get_policy("pii_policy")
+        comp_pol = pipeline.store.get_policy("compliance_policy")
+        tp_pol = pipeline.store.get_policy("threat_packs_policy")
+
+        pii_res = scan_and_protect_pii(req.args_text, pii_pol, custom_rules=pipeline.store.list_custom_pii_rules())
+        law_res = screen_thai_compliance(req.args_text, comp_pol)
+        tp_res = pipeline.threat_packs.screen(req.args_text, tp_pol)
+        args_txt = req.args_text or ""
+        exfil_hit = bool(_EXFIL_SINK_RE.search(args_txt) and _SENSITIVE_TARGET_RE.search(args_txt))
+
+        reasons: list[str] = []
+        matched_rules: list[dict[str, Any]] = []
+        if exfil_hit:
+            reasons.append("Potential secret/.env/private-key exfiltration command blocked")
+            matched_rules.append({
+                "rule_id": "SECRET_EXFIL_COMMAND",
+                "category": "security",
+                "statute": "SECURITY_GUARDRAIL",
+                "action": "block",
+                "count": 1,
+            })
+        if pii_res.blocked:
+            reasons.extend(pii_res.block_reasons or ["Blocked secret/private key in tool arguments"])
+            for f in pii_res.findings:
+                if f.action == "block":
+                    matched_rules.append({
+                        "rule_id": str(f.category or "SECRET"),
+                        "category": "security",
+                        "statute": "PDPA_2562",
+                        "action": "block",
+                        "count": int(f.count or 1),
+                    })
+        if law_res.blocked:
+            reasons.extend(law_res.details or ["Thai CCA/compliance violation in tool arguments"])
+            for st_name in law_res.statutes_triggered:
+                matched_rules.append({
+                    "rule_id": str(st_name),
+                    "category": "compliance",
+                    "statute": str(st_name),
+                    "action": "block",
+                    "count": 1,
+                })
+        if tp_res.blocked:
+            reasons.extend(tp_res.block_reasons or ["Frontier threat pack violation in tool arguments"])
+            for h in tp_res.hits:
+                matched_rules.append({
+                    "rule_id": h.rule_id,
+                    "category": h.pack_id,
+                    "statute": h.statute or h.pack_id,
+                    "action": "block",
+                    "count": 1,
+                })
+
+        if reasons:
+            audit_store.record_event(
+                action="BLOCK",
+                severity="HIGH",
+                http_status=200,
+                endpoint="/v1/personal/hook/tool-guard",
+                provider="Antigravity Tool Guard",
+                model=req.tool_name[:64],
+                matched_rules=matched_rules,
+                policy_context=_policy_ctx(),
+                input_sha256=_sha256_text(blob),
+                masked_excerpt=pii_res.transformed_text[:300],
+                pii_redacted_count=sum(int(f.count or 1) for f in pii_res.findings),
+                auth_method=_auth_method(authorization),
+            )
+            return {
+                "decision": "deny",
+                "reason": "Thai AI Gateway Personal Tool Guard: " + "; ".join(dict.fromkeys(reasons)),
+            }
+
+        return {"decision": "allow", "reason": ""}
 
     return app
 
