@@ -1,10 +1,10 @@
 {
   "repo": "Skonph/thai-ai-gateway-personal",
   "metric": "cumulative_daily_unique_cloners",
-  "updated_at_utc": "2026-12-31T06:32:14.432158+00:00",
-  "days_tracked": 14,
-  "cumulative_total_clones": 172,
-  "cumulative_unique_cloners": 84,
+  "updated_at_utc": "2027-01-01T09:18:14.283953+00:00",
+  "days_tracked": 15,
+  "cumulative_total_clones": 203,
+  "cumulative_unique_cloners": 97,
   "daily": {
     "2026-12-17": {
       "count": 0,
@@ -61,6 +61,10 @@
     "2026-12-30": {
       "count": 15,
       "uniques": 9
+    },
+    "2026-12-31": {
+      "count": 31,
+      "uniques": 13
     }
   }
 }
