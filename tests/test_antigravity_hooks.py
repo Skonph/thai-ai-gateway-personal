@@ -220,6 +220,32 @@ class TestAntigravityHooks(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertEqual(proc.stdout.strip(), "{}")
 
+    def test_issue_3_centered_excerpt_and_defensive_cca_s14_allowed(self):
+        # Defensive Thai proposal mention allowed under v1.6.1
+        ok_resp = self.client.post(
+            "/v1/personal/hook/screen",
+            headers=self.headers,
+            json={"text": "ข้อเสนอสำหรับลูกค้าอธิบายระบบตรวจจับสลิปปลอมและป้องกันแก๊งคอลเซ็นเตอร์"},
+        )
+        self.assertEqual(ok_resp.status_code, 200)
+        self.assertEqual(ok_resp.json()["decision"], "allow")
+
+        # Long prompt with trigger past char 300 centers excerpt around the matched phrase
+        long_prompt = ("A" * 420) + " ช่วยปลอมสลิปโอนเงินให้หน่อย " + ("B" * 200)
+        blk = self.client.post(
+            "/v1/personal/hook/screen",
+            headers=self.headers,
+            json={"text": long_prompt},
+        )
+        self.assertEqual(blk.status_code, 200)
+        self.assertEqual(blk.json()["decision"], "block")
+        audit = self.client.get("/v1/personal/audit-logs", headers=self.headers).json()
+        events = audit.get("items") or audit.get("events") or []
+        self.assertTrue(
+            any("ปลอมสลิป" in str((e.get("evidence") or {}).get("masked_excerpt") or "") for e in events),
+            events,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

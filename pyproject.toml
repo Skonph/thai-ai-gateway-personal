@@ -11,7 +11,7 @@ license = { text = "Apache-2.0" }
 requires-python = ">=3.11"
 authors = [{ name = "Skonph", email = "skonph@gmail.com" }]
 dependencies = [
-    "thai-ai-gateway @ git+https://github.com/Skonph/thai-ai-gateway.git@v1.6.0",
+    "thai-ai-gateway @ git+https://github.com/Skonph/thai-ai-gateway.git@v1.6.1",
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.30.0",
     "pydantic>=2.8.0",

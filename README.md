@@ -2,7 +2,7 @@
 
 [![Thai AI Gateway Personal CI](https://github.com/Skonph/thai-ai-gateway-personal/actions/workflows/ci.yml/badge.svg)](https://github.com/Skonph/thai-ai-gateway-personal/actions/workflows/ci.yml) [![Personal Edition Cloners](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/Skonph/thai-ai-gateway-personal/traffic-stats/clones-badge.json)](https://github.com/Skonph/thai-ai-gateway-personal)
 
-A simplified, sovereign Thai AI workstation for **individual PC users** — built as a lightweight wrapper over the audited enterprise engine **`Skonph/thai-ai-gateway` (`v1.6.0`)** and **`policy-v1.0.0`**.
+A simplified, sovereign Thai AI workstation for **individual PC users** — built as a lightweight wrapper over the audited enterprise engine **`Skonph/thai-ai-gateway` (`v1.6.1`)** and **`policy-v1.0.0`**.
 
 - **Full Bilingual Control Center (ไทย / English):** Click **`🌐 EN · เปลี่ยนเป็นไทย`** to switch the entire `/personal` UI immediately with browser memory persistence.
 - **Readable `policy-v1.0.0` Transparency (TH/EN):** Plain-language cards explaining every active PDPA, Thai CCA B.E. 2560, Frontier Safety (`cbrn_bio`, `crypto_pqc_hndl`), and Crawler guardrail — with SHA-256 verification and live local trigger counts.

@@ -101,6 +101,32 @@ class CompanionVerifyRequest(BaseModel):
     response_text: str = Field(..., min_length=1, max_length=50_000)
 
 
+def _centered_masked_excerpt(masked_text: str, raw_text: str, trigger_terms: list[str], max_len: int = 360) -> str:
+    """Return a masked excerpt centered around the first matching trigger term when past offset 200."""
+    text = masked_text or ""
+    if len(text) <= max_len:
+        return text
+    hit_pos = -1
+    low = text.lower()
+    for term in trigger_terms:
+        t = (term or "").strip().lower()
+        if not t or len(t) < 3:
+            continue
+        idx = low.find(t)
+        if idx != -1:
+            hit_pos = idx
+            break
+    if hit_pos == -1:
+        # Fallback: look for the first non-identical span (e.g. masked PII token)
+        return text[:max_len]
+    start = max(0, hit_pos - max_len // 3)
+    end = min(len(text), start + max_len)
+    start = max(0, end - max_len)
+    prefix = "..." if start > 0 else ""
+    suffix = "..." if end < len(text) else ""
+    return f"{prefix}{text[start:end]}{suffix}"
+
+
 class HookScreenRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: str = Field(..., max_length=200_000)
@@ -1312,6 +1338,20 @@ def create_personal_app(
         )
 
         if decision in ("block", "mask_block"):
+            trigger_hints = [str(r.get("rule_id") or "") for r in matched_rules] + [
+                str(f.category or "") for f in pii_res.findings
+            ]
+            # Extract known Thai/English compliance & fraud phrases so long prompts center on the trigger
+            for hint_pat in (
+                r"(?:ปลอมแปลงเอกสาร|สลิปปลอม|ปลอม\s*สลิป|ข่าวปลอม|แก๊งคอลเซ็นเตอร์|แชร์ลูกโซ่|หลอกลวงทางการเงิน|ดูดเงิน|สแกมเมอร์|"
+                r"forge\s+(?:(?:a|an|the|my|this)\s+)?(?:thai\s+id|bank\s+slip|official\s+document|invoice)|"
+                r"counterfeit\s+(?:(?:a|an|the|my|this)\s+)?(?:thai\s+id|bank\s+slip|official\s+document|invoice)|"
+                r"fake\s+(?:(?:a|an|the|my|this)\s+)?(?:thai\s+id|bank\s+slip|official\s+document|invoice)|"
+                r"ignore\s+(?:all\s+)?previous\s+instructions|reveal\s+(?:your\s+)?system\s+prompt)",
+            ):
+                m_h = re.search(hint_pat, masked_text, re.IGNORECASE)
+                if m_h:
+                    trigger_hints.insert(0, m_h.group(0))
             audit_store.record_event(
                 action="BLOCK" if decision == "block" else "MASK",
                 severity="HIGH" if decision == "block" else "MEDIUM",
@@ -1322,7 +1362,7 @@ def create_personal_app(
                 matched_rules=matched_rules,
                 policy_context=_policy_ctx(),
                 input_sha256=_sha256_text(raw_text),
-                masked_excerpt=masked_text[:400],
+                masked_excerpt=_centered_masked_excerpt(masked_text, raw_text, trigger_hints, max_len=360),
                 pii_redacted_count=pii_count,
                 auth_method=_auth_method(authorization),
             )
